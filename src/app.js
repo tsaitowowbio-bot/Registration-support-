@@ -307,7 +307,7 @@ function progressPage() {
     const max = Math.max(r.min, r.counted);
     const have = r.earned + r.manual;
     const lack = r.short > 0 || wrong.has(r.categoryId) || noMandatory.has(r.categoryId);
-    const state = wrong.has(r.categoryId) ? '<span class="flag bad">× 公式と違う</span>' : r.short ? `<span class="flag bad">× あと${r.short}単位</span>` : noMandatory.has(r.categoryId) ? '<span class="flag bad">× 必修が抜けている</span>' : r.status === 'done' ? '✓ 修得済み' : '計画どおりで足りる';
+    const state = wrong.has(r.categoryId) ? '<span class="flag bad">× 公式と違う</span>' : r.short ? `<span class="flag bad">× あと${r.short}単位</span>` : noMandatory.has(r.categoryId) ? '<span class="flag bad">× 必修が抜けている</span>' : r.status === 'done' ? '✓ 修得済み' : '計画で足りる';
     return `<li><button class="prog ${r.status === 'done' && !lack ? 'done' : ''} ${lack ? 'lack' : ''}" data-act="category" data-arg="${r.categoryId}">
       <span>${catName(r.categoryId)}</span><span class="bar" aria-hidden="true"><i style="width:${Math.min(100, r.counted / max * 100)}%"></i><i style="width:${Math.min(100, have / max * 100)}%"></i></span>
       <span class="r num">${have} / ${r.min}</span><span class="st">${state}</span><span class="chev"></span></button></li>`;
