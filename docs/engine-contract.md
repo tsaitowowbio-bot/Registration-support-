@@ -85,9 +85,12 @@ State { entryYear, currentTerm: TermId,
   `{ interest, peak:{ term, hours }|null, days: Record<TermId, number>, credits: Record<TermId, number> }`。
   interest は、必修と thesis と categoryId null を除く計画科目の、単位で重みづけした平均（なければ 0）。
 - `solve(world, state, options)` → `{ placements, state, feasible }`
-  - `options { terms: TermId[], weights:{ interest, balance, days }, locked?: TermId[], forced?: CourseId[], exclude?: CourseId[] }`
+  - `options { terms: TermId[], weights:{ interest, balance, days, stay? }, locked?: TermId[], forced?: CourseId[], exclude?: CourseId[] }`
   - locked の学期は今の計画のまま動かさない。forced は必ずどこかの学期に入れる。exclude は新しく入れない。
   - feasible は「assess の verdict が 'meets' か 'complete'（mismatch は無視して判断）で、forced が全部入っている」。
+  - `stay`（省略時 0）は、`state.placements` からの変更（追加・削除・移動）を少なくする重み。
+    もしも の試算で使う。stay が他より十分大きいときは、必要な変更だけをした案になること。
+  - `terms` に含まれない学期の計画は、そのまま残して単位・先修・重複の判断に使う。
   - feasible な案の中で、重みに応じて 関心を高く・最も重い学期を軽く・通学日を少なく する。
     必要以上に単位を増やさない。重み 0 の項目は結果に影響しない。
   - 学期は最大6つ、候補科目は約40。1回 300ms 以内。最適の保証はしないが、小さな問題では総当たりと一致すること。

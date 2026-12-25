@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
+    "test:screens": "node build.js && node test/screens.mjs",
     "build": "node build.js"
   }
 }

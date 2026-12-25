@@ -1,0 +1,2371 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>履修計画支援</title>
+<style>
+/*
+  画面の決まり（根拠は docs/UI改善メモ.md）
+  1. 先頭に「問い」と「答え」を1つ。目立つものと強調ボタンは1画面に1つ
+  2. まとまりは余白で示す。枠は、押す場所と時間割のマス目だけに使う
+  3. 色は問題があるときだけ使い、必ず記号か文字を添える
+*/
+:root{
+  --ink:#1d2330; --sub:#596273; --line:#e4e7ec; --soft:#f4f5f7;
+  --brand:#2f5bd3; --brandbg:#eef3ff; --ok:#1a7f4b;
+  --warn:#8a5a00; --warnbg:#fff3d1; --bad:#b42318; --badbg:#fdecea;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.65 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--brand)}
+h1,h2,h3,p,ul,dl,dd,figure{margin:0;padding:0}
+ul{list-style:none}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+.strip{background:var(--soft);color:var(--sub);font-size:12px;text-align:center;padding:3px 12px}
+.app{display:grid;grid-template-columns:208px minmax(0,1fr)}
+.num{font-variant-numeric:tabular-nums}
+.sub{color:var(--sub);font-size:13px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+.side{padding:28px 12px;position:sticky;top:0;height:100vh;overflow:auto}
+.side .name{font-weight:700;padding:0 12px}
+.side .who{color:var(--sub);font-size:12px;padding:0 12px 20px}
+.side a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;color:var(--ink);text-decoration:none}
+.side a:hover{background:var(--soft)}
+.side a.on{background:var(--brandbg);color:var(--brand);font-weight:600}
+.side hr{border:0;border-top:1px solid var(--line);margin:14px 12px}
+svg.i{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dot{margin-left:auto;width:8px;height:8px;border-radius:9px;background:var(--bad)}
+.cnt{margin-left:auto;color:var(--sub);font-size:12px}
+.bottom{display:none}
+
+.page{max-width:860px;padding:32px 36px 96px}
+.answer .q{color:var(--sub);font-size:14px}
+.answer h1{font-size:25px;line-height:1.45;margin:2px 0 6px;display:flex;gap:10px}
+.mark{flex:none;width:26px;height:26px;border-radius:26px;margin-top:5px;display:grid;place-items:center;color:#fff;font-size:15px;font-weight:700;background:var(--brand)}
+.ok .mark{background:var(--ok)} .warn .mark{background:#a86f00} .bad .mark{background:var(--bad)}
+.answer p{color:var(--sub);max-width:42em}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.sec{margin-top:44px}
+.sec h2,.sheet h3{font-size:16px;line-height:1.5;margin-bottom:6px}
+.head+.sub{margin-bottom:10px}
+.head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.head h2{flex:1}
+
+.btn{border:1px solid #cfd5dd;background:#fff;border-radius:8px;padding:8px 16px;min-height:42px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center}
+.btn:hover{border-color:#8e98a8}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.btn.bad{color:var(--bad)}
+.btn:disabled{opacity:.5;cursor:default}
+.link{background:none;border:0;padding:0;color:var(--brand);text-align:left}
+.link:hover{text-decoration:underline}
+.flag{color:var(--warn);background:var(--warnbg);border-radius:5px;padding:1px 7px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.flag.bad{color:var(--bad);background:var(--badbg)}
+
+.rows>li{border-top:1px solid var(--line)}
+.rows>li:last-child{border-bottom:1px solid var(--line)}
+.row{display:flex;gap:14px;align-items:center;width:100%;padding:11px 4px;border:0;background:none;text-align:left;text-decoration:none;color:inherit;min-height:46px}
+a.row:hover,button.row:hover{background:#fafbfc}
+.row .t{flex:1;min-width:0}
+.row .t small{display:block;color:var(--sub);font-size:13px;line-height:1.5}
+.row .k{color:var(--sub);font-size:13px;min-width:4.2em}
+.row .r{text-align:right;white-space:nowrap}
+.chev::after{content:"›";color:#a4acb9;font-size:18px}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:32px}
+.facts dt{color:var(--sub);font-size:13px}
+.facts dd{font-size:21px;font-weight:700;line-height:1.4}
+.facts dd small{font-size:13px;font-weight:400;color:var(--sub)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 20px}
+.kv dt{color:var(--sub)}
+
+.tabs{display:flex;gap:4px;margin-top:32px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs a{padding:9px 14px;color:var(--sub);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a.on{color:var(--brand);border-color:var(--brand);font-weight:600}
+.tabs+.sec{margin-top:26px}
+
+.prog{display:grid;grid-template-columns:10.5em 1fr 5.5em 8.5em 14px;gap:14px;align-items:center;width:100%;padding:12px 4px;border:0;background:none;text-align:left}
+.prog:hover{background:#fafbfc}
+.prog .r{text-align:right}
+.prog.done{color:var(--sub)}
+.bar{position:relative;height:8px;background:#eceef2;border-radius:8px;overflow:hidden;display:block}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:#a9c0f2}
+.bar i+i{background:var(--brand)}
+.done .bar i+i{background:#9aa5b5}
+.detail{padding:4px 4px 20px;display:grid;gap:14px}
+.quote{border-left:3px solid var(--line);padding-left:12px;color:var(--sub)}
+
+table{border-collapse:collapse;width:100%}
+th{font-size:12.5px;font-weight:500;color:var(--sub);text-align:left}
+th,td{padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th.r,td.r{text-align:right}
+tr.on td{background:var(--brandbg)}
+label.pick{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+label.pick input{margin-top:6px}
+
+.load{display:grid;grid-template-columns:6.4em minmax(120px,1fr) minmax(190px,.95fr);gap:16px 18px;align-items:center;margin-top:14px}
+.load .track{position:relative;height:26px}
+.load .band{position:absolute;top:0;bottom:0;background:#e9e8e4;border-radius:2px}
+.load .val{position:absolute;left:0;top:8px;height:10px;background:#2a78d6;border-radius:0 4px 4px 0}
+.load .val.over{background:#eda100}
+.load .max{position:absolute;top:-3px;bottom:-3px;width:2px;background:#52514e}
+.load .axis{position:relative;height:16px;font-size:11.5px;color:var(--sub)}
+.load .axis span{position:absolute;transform:translateX(-50%)}
+.load .axis span:first-child{transform:none}
+.load .axis span:last-child{transform:translateX(-100%);white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;color:var(--sub);margin-top:6px}
+.key i{display:inline-block;width:18px;height:10px;margin-right:6px;border-radius:2px;background:#e9e8e4}
+.key i.m{width:2px;height:14px;background:#52514e;vertical-align:-2px}
+
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:8px}
+.board h3{font-size:14px;display:flex;justify-content:space-between;gap:8px;padding:0 4px 6px}
+.board h3 span{font-weight:400;color:var(--sub);font-size:13px}
+.board .row{padding:8px 4px;gap:8px;min-height:42px}
+
+.grid{display:grid;grid-template-columns:26px repeat(5,minmax(0,1fr));gap:4px;margin-top:10px}
+.grid .h{text-align:center;font-size:13px;color:var(--sub);align-self:center}
+.cell{border:1px solid #edf0f3;border-radius:7px;background:none;min-height:62px;padding:3px;display:flex;flex-direction:column;gap:3px;min-width:0}
+button.cell{color:transparent;align-items:center;justify-content:center;font-size:18px}
+button.cell:hover,button.cell:focus-visible{color:var(--sub);border-color:#b9c0cc}
+.cell.clash{border:2px solid var(--bad);background:var(--badbg);padding:2px}
+.crs{border:0;border-radius:5px;background:#f0f2f5;padding:5px 7px;text-align:left;font-size:13px;line-height:1.4;flex:1;overflow-wrap:anywhere}
+.crs:hover{background:#e5e8ed}
+.crs b{display:block;font-size:11px;font-weight:600;color:var(--brand)}
+.clash .crs{background:#fff}
+
+dialog{border:0;border-radius:14px;padding:0;width:min(560px,calc(100vw - 24px));max-height:86vh;box-shadow:0 20px 60px rgba(16,24,40,.25);color:var(--ink)}
+dialog::backdrop{background:rgba(16,24,40,.4)}
+.sheet{padding:22px 24px 26px;display:grid;gap:16px}
+.sheet header{display:flex;gap:12px;align-items:flex-start}
+.sheet header h2{flex:1;font-size:19px;line-height:1.4}
+.x{border:0;background:none;font-size:22px;line-height:1;width:36px;height:36px;margin:-4px -8px 0 0;color:var(--sub)}
+.field{display:grid;gap:4px}
+.field>span{font-size:13px;color:var(--sub)}
+input[type=text],input[type=number],input[type=search],select,textarea{border:1px solid #cfd5dd;border-radius:8px;padding:8px 10px;background:#fff;width:100%;min-height:42px}
+textarea{min-height:150px;line-height:1.7}
+.form{display:grid;gap:14px;max-width:520px}
+.nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.filters{display:grid;grid-template-columns:2fr 1.3fr 1.3fr;gap:10px;margin:10px 0}
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:.18s;background:#1d2330;color:#fff;border-radius:10px;padding:10px 16px;display:flex;gap:16px;align-items:center;max-width:calc(100vw - 24px);width:max-content;font-size:14px}
+.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast button{background:none;border:0;color:#a9c4ff;font-weight:600;white-space:nowrap;min-height:32px}
+.diff{display:grid;gap:4px}
+.diff div{display:grid;grid-template-columns:3.4em 1fr;gap:10px}
+.diff span{color:var(--sub);font-size:13px;line-height:1.9}
+
+@media (max-width:860px){
+  .app{display:block}
+  .side{display:none}
+  .page{padding:20px 16px 110px}
+  .answer h1{font-size:21px}
+  .mark{width:23px;height:23px;margin-top:4px;font-size:13px}
+  .bottom{display:flex;position:fixed;inset:auto 0 0;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+  .bottom a{flex:1;display:grid;justify-items:center;gap:1px;padding:8px 0 6px;font-size:11px;color:var(--sub);text-decoration:none;position:relative}
+  .bottom a.on{color:var(--brand);font-weight:600}
+  .bottom .dot{position:absolute;top:6px;left:calc(50% + 10px);margin:0}
+  .facts{gap:12px} .facts dd{font-size:17px} .facts dd small{display:block}
+  .prog{grid-template-columns:1fr auto 12px;gap:4px 10px}
+  .prog .bar{grid-column:1/-1;grid-row:2}
+  .prog .st{display:none}
+  .prog.lack .st{display:block;grid-column:1/-1;grid-row:3}
+  .load{grid-template-columns:5.6em 1fr;gap:6px 12px}
+  .load .say{grid-column:1/-1;margin-bottom:14px}
+  .load .axis{grid-column:2}
+  .load .pad{display:none}
+  .board{grid-template-columns:1fr;gap:26px}
+  .grid{grid-template-columns:18px repeat(5,minmax(0,1fr));gap:3px}
+  .cell{min-height:70px;padding:2px} .cell.clash{padding:1px}
+  .crs{font-size:11px;padding:4px;line-height:1.35} .crs b{font-size:10px}
+  .filters{grid-template-columns:1fr 1fr} .filters :first-child{grid-column:1/-1}
+  .cmp thead{display:none}
+  .cmp tr{display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid var(--line);padding:6px 0}
+  .cmp td{border:0;padding:4px 6px;text-align:left!important}
+  .cmp td:first-child{grid-column:1/-1}
+  .cmp td::before{content:attr(data-l);display:block;font-size:12px;color:var(--sub)}
+  .toast{bottom:78px}
+  dialog{margin:auto 0 0;width:100vw;max-width:100vw;border-radius:16px 16px 0 0}
+}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+
+</style>
+</head>
+<body>
+<div class="strip">試作版。科目・教員・規則・数値はすべて架空です</div>
+<div class="app">
+  <nav class="side" id="side" aria-label="メニュー"></nav>
+  <main class="page" id="page"></main>
+</div>
+<nav class="bottom" id="bottom" aria-label="メニュー"></nav>
+<dialog id="sheet"></dialog>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+'use strict';
+// 卒業判定と履修計画の計算エンジン。約束事は docs/engine-contract.md。
+// 純粋関数のみ。LLM・日付・DOM・乱数には触れず、引数は書き換えない。
+
+/**
+ * @typedef {string} TermId  '2026a'（前期） / '2026b'（後期）
+ * @typedef {{ id:string, name:string, min:number, max?:number, ruleId:string }} Category
+ * @typedef {{ totalMin:number, cap:number, categories:Category[], mandatory:string[][],
+ *             thesis:{ courseIds:string[], minCredits:number } }} Model
+ * @typedef {{ id:string, name:string, categoryId:string|null, credits:number, countsTowardCap?:boolean,
+ *             halves:('a'|'b')[], slots:{day:number, period:number}[], prereqs?:string[], hours:number,
+ *             interest:number, lottery?:boolean }} Course
+ * @typedef {{ model:Model, courses:Record<string, Course> }} World
+ * @typedef {{ entryYear:number, currentTerm:TermId,
+ *             results:{courseId:string, term:TermId, outcome:'passed'|'failed'}[],
+ *             placements:Record<string, TermId>, official:{credits:Record<string, number>}|null,
+ *             manual:{id:string, name:string, credits:number, categoryId:string}[],
+ *             reflections:Record<string, {hours:number}>, capOverride:Record<TermId, number> }} State
+ * @typedef {{ terms:TermId[], weights:{interest:number, balance:number, days:number, stay?:number},
+ *             locked?:TermId[], forced?:string[], exclude?:string[] }} SolveOptions
+ */
+
+/* ---------- 学期 ---------- */
+
+/** @param {TermId} term @returns {TermId} */
+function nextTerm(term) {
+  const year = Number(term.slice(0, 4));
+  return term.endsWith('a') ? `${year}b` : `${year + 1}a`;
+}
+
+/** 両端を含む。from が to より後なら空。 @param {TermId} from @param {TermId} to @returns {TermId[]} */
+function termRange(from, to) {
+  const out = [];
+  for (let t = from; t <= to; t = nextTerm(t)) out.push(t);
+  return out;
+}
+
+/** @param {TermId} term @param {number} entryYear */
+function gradeLabel(term, entryYear) {
+  const grade = Number(term.slice(0, 4)) - entryYear + 1;
+  return `${grade}年${term.endsWith('a') ? '前期' : '後期'}`;
+}
+
+/** @param {TermId} term @returns {{year:number, month:number}} */
+function graduationMonth(term) {
+  const year = Number(term.slice(0, 4));
+  return term.endsWith('a') ? { year, month: 9 } : { year: year + 1, month: 3 };
+}
+
+function engPrevTerm(term) {
+  const year = Number(term.slice(0, 4));
+  return term.endsWith('b') ? `${year}a` : `${year - 1}b`;
+}
+
+/* ---------- 共通の下ごしらえ ---------- */
+
+function engCmp(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// 単位の足し算で出る浮動小数の誤差をならす。
+function engRound(x) {
+  return Math.round(x * 1e6) / 1e6;
+}
+
+function engPassed(state) {
+  return new Set(state.results.filter((r) => r.outcome === 'passed').map((r) => r.courseId));
+}
+
+// 今の学期に落とした科目。同じ学期には入れ直せないが、CAP は使ったまま。
+function engFailedNow(state) {
+  return new Set(state.results
+    .filter((r) => r.outcome === 'failed' && r.term === state.currentTerm)
+    .map((r) => r.courseId));
+}
+
+// 実行されうる計画。過去の学期、未知の科目、今の学期に落とした科目の置き直しは除く。
+function engPlan(world, state) {
+  const failedNow = engFailedNow(state);
+  return Object.entries(state.placements)
+    .filter(([id, term]) => world.courses[id] && term >= state.currentTerm
+      && !(term === state.currentTerm && failedNow.has(id)))
+    .sort((x, y) => engCmp(x[1], y[1]) || engCmp(x[0], y[0]));
+}
+
+function engTermIds(world, state, term) {
+  return engPlan(world, state).filter(([, t]) => t === term).map(([id]) => id);
+}
+
+function engCapOf(world, state, term) {
+  return state.capOverride[term] ?? world.model.cap;
+}
+
+function engCapCredits(course) {
+  return course.countsTowardCap === false ? 0 : course.credits;
+}
+
+function engDayBits(course) {
+  return course.slots.reduce((m, s) => m | (1 << s.day), 0);
+}
+
+// 曜日5 x 時限5 を 25 ビットにする。
+function engSlotBits(course) {
+  return course.slots.reduce((m, s) => m | (1 << (s.day * 5 + s.period - 1)), 0);
+}
+
+function engBitCount(x) {
+  let n = 0;
+  for (let v = x; v; v &= v - 1) n++;
+  return n;
+}
+
+function engZeroByCategory(world) {
+  return Object.fromEntries(world.model.categories.map((c) => [c.id, 0]));
+}
+
+function engBasis(world, state) {
+  if (!state.official) return earnedByCategory(world, state);
+  const out = engZeroByCategory(world);
+  for (const id of Object.keys(out)) out[id] = state.official.credits[id] ?? 0;
+  return out;
+}
+
+function engManual(world, state) {
+  const out = engZeroByCategory(world);
+  for (const m of state.manual) if (m.categoryId in out) out[m.categoryId] += m.credits;
+  return out;
+}
+
+/* ---------- 修得単位と公式値の突き合わせ ---------- */
+
+/** 合格した科目だけを1回ずつ数える。手動の単位は含めない。 @param {World} world @param {State} state */
+function earnedByCategory(world, state) {
+  const out = engZeroByCategory(world);
+  for (const id of engPassed(state)) {
+    const c = world.courses[id];
+    if (c && c.categoryId in out) out[c.categoryId] = engRound(out[c.categoryId] + c.credits);
+  }
+  return out;
+}
+
+/** @param {World} world @param {State} state */
+function reconcile(world, state) {
+  if (!state.official) return [];
+  const own = earnedByCategory(world, state);
+  const official = engBasis(world, state);
+  return world.model.categories
+    .map(({ id }) => ({ categoryId: id, official: official[id], own: own[id], diff: engRound(own[id] - official[id]) }))
+    .filter((r) => r.diff !== 0);
+}
+
+/** @param {World} world @param {State} state */
+function mismatchCandidates(world, state) {
+  const diffs = reconcile(world, state);
+  const over = new Map(diffs.filter((r) => r.diff > 0).map((r) => [r.categoryId, r.diff]));
+  const under = diffs.filter((r) => r.diff < 0);
+  const found = [];
+  for (const courseId of engPassed(state)) {
+    const c = world.courses[courseId];
+    if (!c || !over.has(c.categoryId)) continue;
+    const d = over.get(c.categoryId);
+    for (const u of under) {
+      const afterFrom = engRound(d - c.credits);
+      const afterTo = engRound(u.diff + c.credits);
+      if (Math.abs(afterFrom) < d && Math.abs(afterTo) < -u.diff) {
+        found.push({ courseId, from: c.categoryId, to: u.categoryId, exact: afterFrom === 0 && afterTo === 0 });
+      }
+    }
+  }
+  return found
+    .sort((x, y) => Number(y.exact) - Number(x.exact) || engCmp(x.courseId, y.courseId) || engCmp(x.to, y.to))
+    .map(({ courseId, from, to }) => ({ courseId, from, to }));
+}
+
+/* ---------- 授業外学習の時間 ---------- */
+
+/** 記録時間÷推定時間の中央値。 @param {World} world @param {State} state */
+function calibration(world, state) {
+  const records = Object.entries(state.reflections).filter(([id]) => world.courses[id]);
+  const count = records.length;
+  const ratios = records
+    .filter(([id]) => world.courses[id].hours > 0)
+    .map(([id, r]) => r.hours / world.courses[id].hours)
+    .sort((a, b) => a - b);
+  if (count < 3 || ratios.length === 0) return { factor: 1, count };
+  const mid = Math.floor(ratios.length / 2);
+  const factor = ratios.length % 2 ? ratios[mid] : (ratios[mid - 1] + ratios[mid]) / 2;
+  return { factor, count };
+}
+
+/** @param {World} world @param {State} state @param {string} courseId */
+function courseHours(world, state, courseId) {
+  const record = state.reflections[courseId];
+  if (record) return record.hours;
+  const c = world.courses[courseId];
+  return c ? c.hours * calibration(world, state).factor : 0;
+}
+
+/** @param {World} world @param {State} state @param {TermId} term */
+function termHours(world, state, term) {
+  const ids = term < state.currentTerm
+    ? [...new Set(state.results.filter((r) => r.term === term).map((r) => r.courseId))]
+    : engTermIds(world, state, term);
+  return ids.reduce((sum, id) => sum + courseHours(world, state, id), 0);
+}
+
+/** @param {World} world @param {State} state @returns {{min:number, max:number}|null} */
+function pastHoursRange(world, state) {
+  const terms = [...new Set(state.results.map((r) => r.term).filter((t) => t < state.currentTerm))];
+  if (terms.length === 0) return null;
+  const hours = terms.map((t) => termHours(world, state, t));
+  return { min: Math.min(...hours), max: Math.max(...hours) };
+}
+
+/** CAP に数える単位。今の学期は、落とした科目の分も含む。 */
+function termCredits(world, state, term) {
+  const ids = engTermIds(world, state, term);
+  if (term === state.currentTerm) ids.push(...engFailedNow(state));
+  return engRound(ids.reduce((sum, id) => sum + (world.courses[id] ? engCapCredits(world.courses[id]) : 0), 0));
+}
+
+/** 授業のある曜日の数。 */
+function termDays(world, state, term) {
+  return engBitCount(engTermIds(world, state, term).reduce((m, id) => m | engDayBits(world.courses[id]), 0));
+}
+
+/* ---------- 計画の問題 ---------- */
+
+const engIssueOrder = ['conflict', 'cap', 'notOffered', 'prereq', 'repeat', 'thesis'];
+
+// 卒業研究の着手条件。満たしていれば null。
+function engThesisIssue(world, state, plan, passed) {
+  const { thesis, mandatory, categories } = world.model;
+  if (thesis.courseIds.some((id) => passed.has(id))) return null;
+  const starts = plan.filter(([id]) => thesis.courseIds.includes(id)).map(([, t]) => t);
+  if (starts.length === 0) return null;
+  const term = starts.sort()[0];
+  const before = plan.filter(([id, t]) => t < term && !passed.has(id));
+  const basis = engBasis(world, state);
+  const manual = engManual(world, state);
+  let credits = 0;
+  for (const cat of categories) {
+    let sum = basis[cat.id] + manual[cat.id];
+    for (const [id] of before) if (world.courses[id].categoryId === cat.id) sum += world.courses[id].credits;
+    credits += Math.min(sum, cat.max ?? Infinity);
+  }
+  credits = engRound(credits);
+  const done = new Set([...passed, ...before.map(([id]) => id)]);
+  const missing = mandatory
+    .filter((g) => !g.every((id) => thesis.courseIds.includes(id)) && !g.some((id) => done.has(id)))
+    .map((g) => g.slice());
+  if (credits >= thesis.minCredits && missing.length === 0) return null;
+  return { kind: 'thesis', term, credits, minCredits: thesis.minCredits, missing };
+}
+
+/** @param {World} world @param {State} state @returns {object[]} 学期順 */
+function planIssues(world, state) {
+  const passed = engPassed(state);
+  const failedNow = engFailedNow(state);
+  const plan = engPlan(world, state);
+  const issues = [];
+
+  // 今の学期に落とした科目を同じ学期に置き直したものは、その学期には取れない。
+  for (const [courseId, term] of Object.entries(state.placements)) {
+    if (world.courses[courseId] && term === state.currentTerm && failedNow.has(courseId)) {
+      issues.push({ kind: 'notOffered', term, courseId });
+    }
+  }
+
+  for (const term of [...new Set(plan.map(([, t]) => t))]) {
+    const ids = plan.filter(([, t]) => t === term).map(([id]) => id);
+    const cells = new Map();
+    for (const id of ids) {
+      for (const s of world.courses[id].slots) {
+        const key = s.day * 10 + s.period;
+        if (!cells.has(key)) cells.set(key, new Set());
+        cells.get(key).add(id);
+      }
+    }
+    for (const [key, set] of cells) {
+      if (set.size > 1) {
+        issues.push({ kind: 'conflict', term, day: Math.floor(key / 10), period: key % 10, courseIds: [...set].sort() });
+      }
+    }
+    const credits = termCredits(world, state, term);
+    const cap = engCapOf(world, state, term);
+    if (credits > cap) issues.push({ kind: 'cap', term, credits, cap });
+  }
+
+  for (const [courseId, term] of plan) {
+    const c = world.courses[courseId];
+    if (!c.halves.includes(term.slice(4))) issues.push({ kind: 'notOffered', term, courseId });
+    const missing = (c.prereqs ?? []).filter(
+      (p) => !passed.has(p) && !plan.some(([id, t]) => id === p && t < term));
+    if (missing.length) issues.push({ kind: 'prereq', term, courseId, missing });
+    if (passed.has(courseId)) issues.push({ kind: 'repeat', term, courseId });
+  }
+
+  const thesis = engThesisIssue(world, state, plan, passed);
+  if (thesis) issues.push(thesis);
+
+  return issues.sort((x, y) => engCmp(x.term, y.term)
+    || engIssueOrder.indexOf(x.kind) - engIssueOrder.indexOf(y.kind)
+    || (x.day ?? 0) - (y.day ?? 0) || (x.period ?? 0) - (y.period ?? 0)
+    || engCmp(x.courseId ?? '', y.courseId ?? ''));
+}
+
+/* ---------- 進み具合と判定 ---------- */
+
+/** @param {World} world @param {State} state */
+function progress(world, state) {
+  const passed = engPassed(state);
+  const plan = engPlan(world, state);
+  const basis = engBasis(world, state);
+  const manual = engManual(world, state);
+  const rows = world.model.categories.map((cat) => {
+    const earned = basis[cat.id];
+    const planned = engRound(plan
+      .filter(([id]) => !passed.has(id) && world.courses[id].categoryId === cat.id)
+      .reduce((sum, [id]) => sum + world.courses[id].credits, 0));
+    const counted = engRound(Math.min(earned + manual[cat.id] + planned, cat.max ?? Infinity));
+    const short = engRound(Math.max(0, cat.min - counted));
+    const status = earned >= cat.min ? 'done' : short === 0 ? 'planned' : 'short';
+    return { categoryId: cat.id, min: cat.min, max: cat.max, earned, manual: manual[cat.id], planned, counted, short, status };
+  });
+  const add = (key) => engRound(rows.reduce((sum, r) => sum + r[key], 0));
+  const counted = add('counted');
+  const total = {
+    earned: add('earned'), manual: add('manual'), planned: add('planned'), counted,
+    min: world.model.totalMin, short: engRound(Math.max(0, world.model.totalMin - counted)),
+  };
+  const have = new Set([...passed, ...plan.map(([id]) => id)]);
+  const missingMandatory = world.model.mandatory.filter((g) => !g.some((id) => have.has(id))).map((g) => g.slice());
+  return { basis: state.official ? 'official' : 'own', rows, total, missingMandatory };
+}
+
+function engIsShort(p) {
+  return p.total.short > 0 || p.missingMandatory.length > 0 || p.rows.some((r) => r.short > 0);
+}
+
+/** mismatches は reconcile の結果。 @param {World} world @param {State} state */
+function assess(world, state) {
+  const p = progress(world, state);
+  const issues = planIssues(world, state);
+  const mismatches = reconcile(world, state);
+  let verdict;
+  if (mismatches.length) verdict = 'mismatch';
+  else if (engIsShort(p)) verdict = 'short';
+  else if (issues.length) verdict = 'issues';
+  else if (!engIsShort(progress(world, { ...state, placements: {} }))) verdict = 'complete';
+  else verdict = 'meets';
+  return { verdict, progress: p, issues, mismatches };
+}
+
+/** 計画の最後の学期。判定は見ない。 */
+function graduationTerm(world, state) {
+  const terms = Object.values(state.placements).filter((t) => t >= state.currentTerm).sort();
+  return terms.length ? terms[terms.length - 1] : engPrevTerm(state.currentTerm);
+}
+
+/** @param {World} world @param {State} state */
+function planMetrics(world, state) {
+  const required = new Set([...world.model.mandatory.flat(), ...world.model.thesis.courseIds]);
+  const plan = engPlan(world, state);
+  let weighted = 0;
+  let weight = 0;
+  for (const [id] of plan) {
+    const c = world.courses[id];
+    if (required.has(id) || c.categoryId === null) continue;
+    weighted += c.interest * c.credits;
+    weight += c.credits;
+  }
+  let peak = null;
+  const days = {};
+  const credits = {};
+  for (const term of [...new Set(plan.map(([, t]) => t))]) {
+    const hours = termHours(world, state, term);
+    if (!peak || hours > peak.hours) peak = { term, hours };
+    days[term] = termDays(world, state, term);
+    credits[term] = termCredits(world, state, term);
+  }
+  return { interest: weight ? weighted / weight : 0, peak, days, credits };
+}
+
+/* ---------- 計画の自動作成 ---------- */
+
+// 探索は評価の回数で打ち切る。時計を見ないので、どの端末でも同じ結果になる。
+const engEvalBudget = 80000;
+
+// 評価は配列の辞書式比較で、小さいほど良い。先頭ほど重い:
+// [条件の不足, 変更数(stay が支配的なときだけ), 単位数, 「1つでよい必修」の取りすぎ,
+//  重み付きの好み, 学期の偏り, 科目数, 今の計画との違い, 学期の遅さ]
+function engBetter(a, b) {
+  for (let k = 0; k < a.length; k++) {
+    if (a[k] < b[k] - 1e-9) return true;
+    if (a[k] > b[k] + 1e-9) return false;
+  }
+  return false;
+}
+
+// 探索用に、科目を番号と数値の配列にまとめる。
+function engModel(world, state, options, movableTerms, fixed) {
+  const { model, courses } = world;
+  const passed = engPassed(state);
+  const failedNow = engFailedNow(state);
+  const exclude = new Set(options.exclude ?? []);
+  const forced = new Set(options.forced ?? []);
+  const terms = [...new Set([...movableTerms, ...fixed.map(([, t]) => t)])].sort();
+  const movable = terms.map((t) => movableTerms.includes(t));
+  const fits = (id, t) => movable[t] && courses[id].halves.includes(terms[t].slice(4))
+    && !(terms[t] === state.currentTerm && failedNow.has(id));
+  const planned = (id) => state.placements[id] >= state.currentTerm;
+
+  const fixedAt = new Map(fixed.filter(([id, t]) => courses[id]
+    && !(t === state.currentTerm && failedNow.has(id))).map(([id, t]) => [id, terms.indexOf(t)]));
+  let open = Object.keys(courses).sort().filter((id) => !passed.has(id) && !fixedAt.has(id)
+    && !exclude.has(id) && terms.some((_, t) => fits(id, t)));
+  // 先修科目がどうやっても取れない科目は、候補から外す（連鎖するので繰り返す）。
+  for (let size = -1; size !== open.length;) {
+    size = open.length;
+    const reachable = new Set([...passed, ...fixedAt.keys(), ...open]);
+    open = open.filter((id) => (courses[id].prereqs ?? []).every((p) => reachable.has(p)));
+  }
+  // どの区分にも数えない科目は、指定・必修・計画済み・先修のどれかでなければ入れる理由がない。
+  const catIndex = new Map(model.categories.map((c, i) => [c.id, i]));
+  const required = new Set([...model.mandatory.flat(), ...model.thesis.courseIds]);
+  const useful = new Set(open.filter((id) => catIndex.has(courses[id].categoryId)
+    || forced.has(id) || required.has(id) || planned(id)));
+  for (const id of useful) for (const p of courses[id].prereqs ?? []) if (open.includes(p)) useful.add(p);
+  open = open.filter((id) => useful.has(id));
+
+  const ids = [...fixedAt.keys(), ...open];
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const factor = calibration(world, state).factor;
+  const items = ids.map((id) => {
+    const c = courses[id];
+    const pre = (c.prereqs ?? []).filter((p) => !passed.has(p)).map((p) => index.get(p) ?? -1);
+    return {
+      id,
+      fixedTerm: fixedAt.has(id) ? fixedAt.get(id) : -1,
+      credits: c.credits,
+      capCredits: engCapCredits(c),
+      cat: catIndex.get(c.categoryId) ?? -1,
+      counts: !passed.has(id),
+      slots: engSlotBits(c),
+      days: engDayBits(c),
+      hours: state.reflections[id] ? state.reflections[id].hours : c.hours * factor,
+      interest: c.interest,
+      elective: !required.has(id) && c.categoryId !== null,
+      thesis: model.thesis.courseIds.includes(id),
+      forced: forced.has(id),
+      terms: fixedAt.has(id) ? [] : terms.map((_, t) => t).filter((t) => fits(id, t)),
+      pre,
+    };
+  });
+
+  const basis = engBasis(world, state);
+  const manual = engManual(world, state);
+  const cats = model.categories.map((c) => ({
+    base: basis[c.id] + manual[c.id], min: c.min, max: c.max ?? Infinity,
+  }));
+  const groups = model.mandatory.map((g) => ({
+    passed: g.filter((id) => passed.has(id)).length,
+    members: g.map((id) => index.get(id)).filter((i) => i !== undefined),
+    thesis: g.every((id) => model.thesis.courseIds.includes(id)),
+  }));
+  const failed = [...failedNow].filter((id) => courses[id]).map((id) => courses[id]);
+  const failedCap = failed.reduce((s, c) => s + engCapCredits(c), 0);
+  const failedSlots = failed.reduce((m, c) => m | engSlotBits(c), 0);
+  // 今の計画での学期番号。未計画は -1、対象外の学期にある場合は -2。
+  const current = items.map((it) => {
+    if (!planned(it.id)) return -1;
+    const t = terms.indexOf(state.placements[it.id]);
+    return t < 0 ? -2 : t;
+  });
+
+  return {
+    terms, movable, items, cats, groups, current,
+    movableCount: Math.max(1, movableTerms.length),
+    cap: terms.map((t) => engCapOf(world, state, t)),
+    baseCap: terms.map((t) => (t === state.currentTerm ? failedCap : 0)),
+    baseSlots: terms.map((t) => (t === state.currentTerm ? failedSlots : 0)),
+    totalMin: model.totalMin,
+    thesisMin: model.thesis.minCredits,
+    thesisDone: model.thesis.courseIds.some((id) => passed.has(id)),
+    weights: options.weights,
+    missingForced: [...forced].filter((id) => !index.has(id)).length,
+  };
+}
+
+// 時間割の細部を見なくても「この学期の並びでは無理」と言い切れるときだけ true。
+function engImpossible(m) {
+  const { items, terms, cats, groups } = m;
+  if (m.missingForced > 0) return true;
+  // 先修の順と開講学期だけを見た、各科目の最も早い学期。
+  const earliest = items.map((it) => (it.fixedTerm >= 0 ? it.fixedTerm : Infinity));
+  for (let pass = 0; pass < terms.length; pass++) {
+    items.forEach((it, i) => {
+      if (it.fixedTerm >= 0) return;
+      const after = it.pre.reduce((a, p) => Math.max(a, p < 0 ? Infinity : earliest[p]), -1);
+      earliest[i] = it.terms.find((t) => t > after) ?? Infinity;
+    });
+  }
+  if (items.some((it, i) => it.forced && earliest[i] === Infinity)) return true;
+  const open = groups.filter((g) => g.passed === 0);
+  const groupAt = (g) => g.members.reduce((a, i) => Math.min(a, earliest[i]), Infinity);
+  if (open.some((g) => groupAt(g) === Infinity)) return true;
+
+  const reach = cats.map((c) => c.base);
+  items.forEach((it, i) => {
+    if (it.cat >= 0 && it.counts && earliest[i] !== Infinity) reach[it.cat] += it.credits;
+  });
+  const best = reach.map((v, c) => Math.min(v, cats[c].max));
+  if (best.some((v, c) => v < cats[c].min) || best.reduce((a, b) => a + b, 0) < m.totalMin) return true;
+
+  const have = cats.map((c) => Math.min(c.base, c.max));
+  const now = have.reduce((a, b) => a + b, 0);
+  const need = Math.max(m.totalMin - now, cats.reduce((s, c, i) => s + Math.max(0, c.min - have[i]), 0));
+  const fixedLoad = (t) => items.reduce((s, it) => s + (it.fixedTerm === t ? it.capCredits : 0), m.baseCap[t]);
+  const room = terms.map((_, t) => (m.movable[t] ? Math.max(0, m.cap[t] - fixedLoad(t)) : 0));
+  const free = items.reduce((s, it) => s + (it.capCredits === 0 || it.fixedTerm >= 0 ? it.credits : 0), 0);
+  if (need > room.reduce((a, b) => a + b, 0) + free) return true;
+
+  if (m.thesisDone || !open.some((g) => g.thesis)) return false;
+  const others = open.filter((g) => !g.thesis).reduce((a, g) => Math.max(a, groupAt(g)), -1);
+  return !terms.some((_, s) => {
+    const byThen = now + free + room.slice(0, s).reduce((a, b) => a + b, 0);
+    return s > others && byThen >= m.thesisMin
+      && open.filter((g) => g.thesis).every((g) => g.members.some((i) => earliest[i] <= s));
+  });
+}
+
+// 決定的な局所探索。返り値は各科目の学期番号（-1 は入れない）。
+function engSearch(m) {
+  const { items, cats, groups, terms } = m;
+  const T = terms.length;
+  const at = items.map((it) => it.fixedTerm);
+  const slots = m.baseSlots.slice();
+  const load = m.baseCap.slice();
+  items.forEach((it) => {
+    if (it.fixedTerm >= 0) {
+      slots[it.fixedTerm] |= it.slots;
+      load[it.fixedTerm] += it.capCredits;
+    }
+  });
+  const { interest: wi, balance: wb, days: wd, stay: ws = 0 } = m.weights;
+  const dominant = ws > 0 && ws > wi + wb + wd;
+  const currentCredits = items.reduce(
+    (s, it, i) => s + (it.fixedTerm < 0 && m.current[i] !== -1 ? it.credits : 0), 0);
+  const hours = new Array(T);
+  const dayBits = new Array(T);
+  const sums = new Array(cats.length);
+  let evals = 0;
+
+  const counted = () => {
+    let total = 0;
+    for (let c = 0; c < cats.length; c++) total += Math.min(sums[c], cats[c].max);
+    return total;
+  };
+
+  const evaluate = () => {
+    evals++;
+    hours.fill(0);
+    dayBits.fill(0);
+    for (let c = 0; c < cats.length; c++) sums[c] = cats[c].base;
+    let credits = 0, count = 0, late = 0, changes = 0, num = 0, den = 0;
+    let unmet = 0, forcedOut = m.missingForced, start = T;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const t = at[i];
+      if (it.fixedTerm < 0 && t !== m.current[i]) changes++;
+      if (t < 0) {
+        if (it.forced) forcedOut++;
+        continue;
+      }
+      if (it.cat >= 0 && it.counts) sums[it.cat] += it.credits;
+      hours[t] += it.hours;
+      dayBits[t] |= it.days;
+      if (it.elective) { num += it.interest * it.credits; den += it.credits; }
+      if (it.thesis && t < start) start = t;
+      for (const p of it.pre) if (p < 0 || at[p] < 0 || at[p] >= t) unmet++;
+      if (it.fixedTerm >= 0) continue;
+      credits += it.credits;
+      count++;
+      late += t;
+    }
+
+    let short = Math.max(0, m.totalMin - counted());
+    for (let c = 0; c < cats.length; c++) short += Math.max(0, cats[c].min - Math.min(sums[c], cats[c].max));
+    let missing = 0, extra = 0;
+    for (const g of groups) {
+      let taken = g.passed;
+      for (const i of g.members) if (at[i] >= 0) taken++;
+      if (taken === 0) missing++;
+      else extra += taken - 1;
+    }
+
+    let early = 0, deficit = 0;
+    if (start < T && !m.thesisDone) {
+      for (const g of groups) {
+        if (!g.thesis && g.passed === 0 && !g.members.some((i) => at[i] >= 0 && at[i] < start)) early++;
+      }
+      for (let c = 0; c < cats.length; c++) sums[c] = cats[c].base;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (at[i] >= 0 && at[i] < start && it.cat >= 0 && it.counts) sums[it.cat] += it.credits;
+      }
+      deficit = Math.max(0, m.thesisMin - counted());
+    }
+
+    let peak = 0, squares = 0, days = 0;
+    for (let t = 0; t < T; t++) {
+      if (hours[t] > peak) peak = hours[t];
+      squares += hours[t] * hours[t];
+      days += engBitCount(dayBits[t]);
+    }
+    const penalty = 100 * (missing + forcedOut) + 30 * unmet + 20 * early + 10 * short + 3 * deficit;
+    const taste = (wb * peak) / 20 + (wd * days) / (5 * m.movableCount) - (den ? (wi * num) / den : 0)
+      + (dominant ? 0 : (ws * changes) / 20);
+    // stay が効くときは、今の計画より単位を減らすためだけの変更はしない。
+    const units = ws > 0 && !dominant ? Math.max(credits, currentCredits) : credits;
+    return [penalty, dominant ? changes : 0, units, extra, taste, wb ? squares : 0, count, changes, late];
+  };
+
+  const take = (i) => {
+    const t = at[i];
+    if (t < 0) return;
+    slots[t] &= ~items[i].slots;
+    load[t] -= items[i].capCredits;
+    at[i] = -1;
+  };
+  const put = (i, t) => {
+    const it = items[i];
+    if ((slots[t] & it.slots) || (it.capCredits && load[t] + it.capCredits > m.cap[t])) return false;
+    slots[t] |= it.slots;
+    load[t] += it.capCredits;
+    at[i] = t;
+    return true;
+  };
+  const restore = (snapshot) => {
+    for (let i = 0; i < items.length; i++) if (at[i] !== snapshot[i]) take(i);
+    for (let i = 0; i < items.length; i++) if (snapshot[i] >= 0 && at[i] < 0) put(i, snapshot[i]);
+  };
+
+  let score = evaluate();
+
+  // changes は [科目, 行き先] の組。良くなるなら採用し、そうでなければ元に戻す。
+  const attempt = (changes) => {
+    const before = changes.map(([i]) => at[i]);
+    for (const [i] of changes) take(i);
+    if (changes.every(([i, t]) => t < 0 || put(i, t))) {
+      const next = evaluate();
+      if (engBetter(next, score)) {
+        score = next;
+        return true;
+      }
+    }
+    for (const [i] of changes) take(i);
+    changes.forEach(([i], k) => { if (before[k] >= 0) put(i, before[k]); });
+    return false;
+  };
+
+  // 科目の並びは、必修・先修を先に、次に好みの順。重み 0 の性質は並びに使わない。
+  const needed = new Set(groups.flatMap((g) => g.members));
+  items.forEach((it, i) => { if (it.forced) needed.add(i); });
+  for (let pass = 0; pass < 6; pass++) {
+    for (const i of [...needed]) for (const p of items[i].pre) if (p >= 0) needed.add(p);
+  }
+  const appeal = (i) => wi * items[i].interest - (wb * items[i].hours) / 20 - (wd * engBitCount(items[i].days)) / 5;
+  const order = items.map((_, i) => i)
+    .filter((i) => items[i].fixedTerm < 0)
+    .sort((a, b) => Number(needed.has(b)) - Number(needed.has(a)) || appeal(b) - appeal(a) || a - b);
+
+  // 揺さぶりの間、固定しておく科目。
+  const held = new Set();
+
+  const placeEach = () => {
+    let moved = false;
+    for (const i of order) {
+      for (const t of items[i].terms) if (!held.has(i) && at[i] !== t && attempt([[i, t]])) moved = true;
+      if (!held.has(i) && at[i] >= 0 && attempt([[i, -1]])) moved = true;
+    }
+    return moved;
+  };
+  const swapIn = () => {
+    let moved = false;
+    for (const i of order) {
+      for (const j of order) {
+        if (held.has(i) || at[i] < 0 || at[j] >= 0) continue;
+        for (const t of items[j].terms) {
+          // 別の区分どうしは、空いた学期に入れる置き換えだけを試す。
+          if (t !== at[i] && items[i].cat !== items[j].cat) continue;
+          if (attempt([[i, -1], [j, t]])) { moved = true; break; }
+        }
+      }
+    }
+    return moved;
+  };
+  // i を別の学期へどかして、空いた学期に j を入れる。または i と j の学期を入れ替える。
+  const shuffle = () => {
+    for (const i of order) {
+      const home = at[i];
+      if (home < 0 || held.has(i)) continue;
+      for (const j of order) {
+        if (i === j || held.has(j)) continue;
+        // 区分も時間割も重ならない組は、動かしても効果が薄い。
+        if (items[i].cat !== items[j].cat && !(items[i].slots & items[j].slots)) continue;
+        if (at[j] >= 0) {
+          if (at[j] !== home && items[i].terms.includes(at[j]) && items[j].terms.includes(home)
+            && attempt([[i, at[j]], [j, home]])) return true;
+        } else if (items[j].terms.includes(home)) {
+          for (const t of items[i].terms) if (t !== home && attempt([[i, t], [j, home]])) return true;
+        }
+      }
+    }
+    return false;
+  };
+  // 2科目を同時に足す・動かす・外す・1科目に置き換える。
+  const pairs = () => {
+    for (let a = 0; a < order.length; a++) {
+      for (let b = a + 1; b < order.length; b++) {
+        if (evals > engEvalBudget) return false;
+        const i = order[a], j = order[b];
+        if (held.has(i) || held.has(j) || (at[i] < 0) !== (at[j] < 0)) continue;
+        const both = at[i] >= 0;
+        for (const t of items[i].terms) {
+          for (const u of items[j].terms) if (attempt([[i, t], [j, u]])) return true;
+        }
+        if (!both) continue;
+        if (attempt([[i, -1], [j, -1]])) return true;
+        for (const k of order) {
+          if (at[k] >= 0) continue;
+          for (const t of items[k].terms) if (attempt([[i, -1], [j, -1], [k, t]])) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const descend = (thorough) => {
+    while (evals <= engEvalBudget) {
+      if (placeEach()) continue;
+      if (swapIn()) continue;
+      if (shuffle()) continue;
+      if (thorough && pairs()) continue;
+      return;
+    }
+  };
+
+  // 出発点は「空」と「今の計画」の2つ。
+  const empty = at.slice();
+  descend(false);
+  let bestAt = at.slice();
+  let best = score;
+  const keep = () => {
+    if (!engBetter(score, best)) return false;
+    best = score;
+    bestAt = at.slice();
+    return true;
+  };
+  restore(empty);
+  for (const i of order) if (items[i].terms.includes(m.current[i])) put(i, m.current[i]);
+  score = evaluate();
+  keep();
+  descend(false);
+  keep();
+
+  // 揺さぶり: 科目を無理に入れる（または外す）と固定して探し直し、良くなれば採る。
+  const small = order.length * T <= 60;
+  const force = (j, t) => {
+    take(j);
+    for (const i of order) if (!held.has(i) && at[i] === t && (items[i].slots & items[j].slots)) take(i);
+    for (let n = order.length - 1; n >= 0 && load[t] + items[j].capCredits > m.cap[t]; n--) {
+      const i = order[n];
+      if (!held.has(i) && at[i] === t && items[i].capCredits) take(i);
+    }
+    return put(j, t);
+  };
+  // kick は [科目, 学期] の組の並び。学期 -1 は「外す」。
+  const tryKick = (kick) => {
+    restore(bestAt);
+    if (kick.every(([j, t]) => at[j] === t)) return false;
+    const banned = [];
+    let fits = true;
+    for (const [j, t] of kick) {
+      held.add(j);
+      if (t >= 0) fits = force(j, t) && fits;
+      else {
+        take(j);
+        banned.push([j, items[j].terms]);
+        items[j].terms = [];
+      }
+    }
+    if (fits) {
+      score = evaluate();
+      descend(small);
+    }
+    held.clear();
+    for (const [j, saved] of banned) items[j].terms = saved;
+    if (!fits) return false;
+    descend(small);
+    return keep();
+  };
+  const kicks = [];
+  for (const i of order) {
+    for (const t of items[i].terms) kicks.push([i, t]);
+    kicks.push([i, -1]);
+  }
+  let idle = 0;
+  for (let k = 0; idle < kicks.length && evals <= engEvalBudget; k = (k + 1) % kicks.length) {
+    idle = tryKick([kicks[k]]) ? 0 : idle + 1;
+  }
+  // 回数に余りがある（問題が小さい）ときは、2科目を同時に固定して揺さぶる。
+  for (let a = 0; a < kicks.length && evals <= engEvalBudget; a++) {
+    for (let b = a + 1; b < kicks.length && evals <= engEvalBudget; b++) {
+      if (kicks[a][0] !== kicks[b][0]) tryKick([kicks[a], kicks[b]]);
+    }
+  }
+  restore(bestAt);
+  score = best;
+  descend(true);
+  keep();
+  return bestAt;
+}
+
+// 実行できない科目（先修や着手条件を満たさないもの）を、不足のある案から取り除く。
+function engPrune(world, state, placements, fixedIds) {
+  const out = { ...placements };
+  for (;;) {
+    const bad = planIssues(world, { ...state, placements: out }).flatMap((issue) => {
+      if (issue.kind === 'prereq') return [issue.courseId];
+      if (issue.kind !== 'thesis') return [];
+      return world.model.thesis.courseIds.filter((id) => out[id] === issue.term);
+    }).filter((id) => !fixedIds.has(id));
+    if (bad.length === 0) return out;
+    for (const id of bad) delete out[id];
+  }
+}
+
+// keeps(term) は、動かさない学期の計画を結果に残すかどうか。
+function engSolve(world, state, options, keeps, quickFail) {
+  const locked = new Set(options.locked ?? []);
+  const movableTerms = [...new Set(options.terms)]
+    .filter((t) => t >= state.currentTerm && !locked.has(t)).sort();
+  const fixed = Object.entries(state.placements)
+    .filter(([, t]) => t >= state.currentTerm && !movableTerms.includes(t) && keeps(t));
+  const m = engModel(world, state, options, movableTerms, fixed);
+  if (quickFail && engImpossible(m)) return null;
+
+  const at = engSearch(m);
+  const found = fixed.concat(m.items
+    .map((it, i) => [it.id, m.terms[at[i]]])
+    .filter((_, i) => at[i] >= 0 && m.items[i].fixedTerm < 0));
+  let placements = Object.fromEntries(found.sort((x, y) => engCmp(x[1], y[1]) || engCmp(x[0], y[0])));
+  const next = { ...state, placements };
+  const feasible = !engIsShort(progress(world, next)) && planIssues(world, next).length === 0
+    && (options.forced ?? []).every((id) => id in placements);
+  if (!feasible) placements = engPrune(world, state, placements, new Set(fixed.map(([id]) => id)));
+  return { placements, state: { ...state, placements }, feasible };
+}
+
+/**
+ * options.terms のうち locked でない学期に科目を割り当てる。それ以外の学期の計画はそのまま残す。
+ * @param {World} world @param {State} state @param {SolveOptions} options
+ * @returns {{placements:Record<string, TermId>, state:State, feasible:boolean}}
+ */
+function solve(world, state, options) {
+  return engSolve(world, state, options, () => true, false);
+}
+
+/** 最も早く卒業できる案。latest までに無ければ null。 */
+function earliestPlan(world, state, options) {
+  const { from, latest, blocked = [], ...rest } = options;
+  const locked = new Set(rest.locked ?? []);
+  const start = from > state.currentTerm ? from : state.currentTerm;
+  const lastLocked = Object.values(state.placements)
+    .filter((t) => t >= state.currentTerm && locked.has(t)).sort().pop() ?? '';
+  // start より前と locked 以外の計画（打ち切りより後、blocked の学期）は組み直す。
+  const keeps = (t) => locked.has(t) || t < start;
+  for (const end of termRange(start, latest)) {
+    if (end < lastLocked || (blocked.includes(end) && !locked.has(end))) continue;
+    const terms = termRange(start, end).filter((t) => !blocked.includes(t));
+    const plan = engSolve(world, state, { ...rest, terms }, keeps, true);
+    if (plan?.feasible) return { graduation: end, placements: plan.placements, state: plan.state };
+  }
+  return null;
+}
+
+/* ---------- もしものとき ---------- */
+
+/** 今の学期のその科目を落とした State。 */
+function afterFailing(world, state, courseId) {
+  const placements = { ...state.placements };
+  delete placements[courseId];
+  const failed = { courseId, term: state.currentTerm, outcome: 'failed' };
+  const results = engFailedNow(state).has(courseId) ? state.results.slice() : [...state.results, failed];
+  return { ...state, results, placements };
+}
+
+const engVerdictRank = ['complete', 'meets', 'issues', 'short', 'mismatch'];
+
+// 問題を区別する鍵。
+function engIssueKey(issue) {
+  return `${issue.kind}|${issue.term}|${issue.courseId ?? ''}|${issue.day ?? ''}|${issue.period ?? ''}`;
+}
+
+/** 抽選に落ちたときの代わりの科目。 @returns {{courseId:string, verdict:string}[]} */
+function lotteryFallbacks(world, state, courseId) {
+  const original = world.courses[courseId];
+  const term = state.placements[courseId];
+  if (!original || !term || term < state.currentTerm) return [];
+  const rest = { ...state.placements };
+  delete rest[courseId];
+  const before = planIssues(world, { ...state, placements: rest });
+  const known = new Set(before.map(engIssueKey));
+  const oldCap = new Map(before.filter((i) => i.kind === 'cap').map((i) => [i.term, i.credits]));
+  const passed = engPassed(state);
+  const failedNow = term === state.currentTerm ? engFailedNow(state) : new Set();
+  const group = new Set(world.model.mandatory.filter((g) => g.includes(courseId)).flat());
+
+  return Object.values(world.courses)
+    .filter((c) => c.id !== courseId && c.categoryId === original.categoryId
+      && c.halves.includes(term.slice(4)) && !passed.has(c.id) && !(c.id in rest) && !failedNow.has(c.id))
+    .flatMap((c) => {
+      const next = { ...state, placements: { ...rest, [c.id]: term } };
+      const worse = planIssues(world, next).some((i) => !known.has(engIssueKey(i))
+        || (i.kind === 'conflict' && i.courseIds.includes(c.id))
+        || (i.kind === 'cap' && i.credits > (oldCap.get(i.term) ?? 0)));
+      return worse ? [] : [{ course: c, verdict: assess(world, next).verdict }];
+    })
+    .sort((x, y) => Number(group.has(y.course.id)) - Number(group.has(x.course.id))
+      || engVerdictRank.indexOf(x.verdict) - engVerdictRank.indexOf(y.verdict)
+      || y.course.interest - x.course.interest || engCmp(x.course.id, y.course.id))
+    .map(({ course, verdict }) => ({ courseId: course.id, verdict }));
+}
+
+/** @param {Record<string, TermId>} before @param {Record<string, TermId>} after */
+function diffPlacements(before, after) {
+  const added = [];
+  const removed = [];
+  const moved = [];
+  for (const courseId of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+    const from = before[courseId];
+    const to = after[courseId];
+    if (from === undefined) added.push({ courseId, term: to });
+    else if (to === undefined) removed.push({ courseId, term: from });
+    else if (from !== to) moved.push({ courseId, from, to });
+  }
+  return { added, removed, moved };
+}
+
+/*
+ * デモ用のデータ。科目・教員・規則・数値はすべて架空で、実在の便覧とは関係ない。
+ * 本物に差し替えるときは、同じ形のデータをこのファイルの代わりに置く（形は docs/engine-contract.md）。
+ */
+
+const DEMO_TODAY = { label: '2026年10月13日（火）', day: 1, iso: '2026-10-13' };
+const REGISTRATION_DEADLINE = '10月14日（水）';
+
+/* ---------- 科目 ---------- */
+
+/** 修得済みの科目: [id, 科目名, 区分, 単位, 授業外学習の推定（時間/週）] */
+const PAST_COURSES = {
+  '2024a': [
+    ['bio1', '基礎生物学Ⅰ', 'base', 2, 2], ['chem1', '基礎化学Ⅰ', 'base', 2, 2], ['calc', '微分積分学', 'base', 2, 2.5],
+    ['phi0', '哲学入門', 'hum', 2, 1], ['earth', '地球と環境', 'nat', 2, 1], ['space', '宇宙の科学', 'nat', 2, 1],
+    ['en1a', '英語ⅠA', 'lang', 1, 1], ['en1b', '英語ⅠB', 'lang', 1, 1], ['de1a', 'ドイツ語ⅠA', 'lang', 1, 1], ['de1b', 'ドイツ語ⅠB', 'lang', 1, 1],
+  ],
+  '2024b': [
+    ['bio2', '基礎生物学Ⅱ', 'base', 2, 2], ['chem2', '基礎化学Ⅱ', 'base', 2, 2], ['linalg', '線形代数', 'base', 2, 2.5], ['phys1', '基礎物理学Ⅰ', 'base', 2, 2],
+    ['cell', '細胞生物学', 'req', 2, 2], ['psych', '心理学', 'hum', 2, 1], ['schist', '科学史', 'nat', 2, 1],
+    ['en2a', '英語ⅡA', 'lang', 1, 1], ['en2b', '英語ⅡB', 'lang', 1, 1], ['de2a', 'ドイツ語ⅡA', 'lang', 1, 1], ['de2b', 'ドイツ語ⅡB', 'lang', 1, 1],
+  ],
+  '2025a': [
+    ['phys2', '基礎物理学Ⅱ', 'base', 2, 2], ['statin', '統計学入門', 'base', 2, 2], ['info', '情報科学', 'base', 2, 1.5],
+    ['biochem1', '生化学Ⅰ', 'req', 2, 2.5], ['lab0', '生物学基礎実験', 'req', 3, 3.5],
+    ['law', '法学概論', 'hum', 2, 1], ['math', '数理の世界', 'nat', 2, 1], ['chemlab', '化学実験法', 'free', 2, 2],
+  ],
+  '2025b': [
+    ['mol0', '分子生物学基礎', 'req', 2, 2.5], ['physio', '生理学', 'req', 2, 2], ['lab1', '生物学実験Ⅰ', 'req', 3, 4],
+    ['biochem2', '生化学Ⅱ', 'sel', 2, 2.5], ['micro', '微生物学', 'sel', 2, 2],
+    ['soc', '社会学', 'hum', 2, 1], ['health', '健康科学', 'nat', 2, 1], ['ds', 'データサイエンス基礎', 'free', 2, 1.5],
+  ],
+  '2026a': [
+    ['ecoevo', '生態・進化学', 'req', 2, 2], ['taxon', '系統分類学', 'req', 2, 1.5], ['infolab', '生物情報実習', 'req', 3, 3.5], ['scieng', '科学英語', 'req', 2, 2],
+    ['animal', '動物生理学', 'sel', 2, 2], ['plant', '植物生理学', 'sel', 2, 2], ['pchem', '生物物理化学', 'sel', 2, 2.5], ['bioeth', '生命倫理学', 'sel', 2, 1],
+    ['geo', '地学概論', 'free', 2, 1],
+  ],
+};
+
+const s = (day, ...periods) => periods.map(period => ({ day, period }));
+
+/** これから履修できる科目 */
+const OPEN_COURSES = [
+  /* 必修 */
+  { id: 'gen', name: '遺伝学', categoryId: 'req', credits: 2, halves: ['b'], slots: s(1, 3), hours: 2, interest: .58, teacherId: 't2', grading: { 試験: 70, レポート: 20, 出席: 10 }, prereqs: ['mol0'], dates: [['2026-12-01', '中間試験'], ['2027-02-02', '期末試験']] },
+  { id: 'lab2', name: '生物学実験Ⅱ', categoryId: 'req', credits: 3, halves: ['b'], slots: s(2, 3, 4), hours: 4, interest: .5, teacherId: 't5', grading: { レポート: 80, 出席: 20 }, prereqs: ['lab1'], dates: [['2026-11-11', 'レポート1 締切'], ['2026-12-16', 'レポート2 締切'], ['2027-01-27', '最終レポート 締切']] },
+  { id: 'semmol', name: '分子生物学演習', categoryId: 'req', credits: 2, halves: ['b'], slots: s(0, 3), hours: 3, interest: .62, teacherId: 't2', grading: { 発表: 60, レポート: 40 }, lottery: true, quota: 20, prereqs: ['mol0'], dates: [['2026-11-30', '発表'], ['2027-01-25', '最終レポート 締切']] },
+  { id: 'semcell', name: '細胞生物学演習', categoryId: 'req', credits: 2, halves: ['b'], slots: s(0, 4), hours: 3, interest: .69, teacherId: 't1', grading: { 発表: 50, レポート: 50 }, prereqs: ['cell'], dates: [['2026-12-07', '発表'], ['2027-01-25', '最終レポート 締切']] },
+  { id: 'thesis1', name: '卒業研究Ⅰ', categoryId: 'req', credits: 5, halves: ['a', 'b'], slots: [], hours: 12, interest: .9, teacherText: '指導教員', grading: { 研究: 100 } },
+  { id: 'thesis2', name: '卒業研究Ⅱ', categoryId: 'req', credits: 5, halves: ['a', 'b'], slots: [], hours: 14, interest: .9, teacherText: '指導教員', grading: { 研究: 100 }, prereqs: ['thesis1'] },
+  /* 専門選択（後期） */
+  { id: 'dev', name: '発生生物学', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(0, 1), hours: 2, interest: .86, teacherId: 't1', grading: { 試験: 60, レポート: 30, 出席: 10 }, prereqs: ['cell'], dates: [['2026-12-14', 'レポート 締切'], ['2027-02-01', '期末試験']],
+    weeks: ['発生学の考え方', '受精と卵割', '原腸形成', '体軸の決定', '誘導とシグナル伝達', '器官形成', '再生'], notes: [4, 5] },
+  { id: 'mola', name: '分子生物学A', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(1, 2), hours: 2.5, interest: .71, teacherId: 't2', grading: { 試験: 60, レポート: 30, 出席: 10 }, prereqs: ['mol0'], dates: [['2026-11-06', '中間レポート 締切'], ['2026-12-08', '中間試験'], ['2027-02-02', '期末試験']],
+    changes: ['担当教員：山本 → 高橋', '評価：試験 70% → 60%、レポート 20% → 30%', '授業計画：第11〜13回のテーマを差し替え'],
+    weeks: ['ガイダンス・セントラルドグマ', 'DNA複製', '転写の基本機構', '転写制御因子', 'クロマチンと遺伝子発現', 'RNAプロセシング', '翻訳'], notes: [3, 5] },
+  { id: 'biophys', name: '生物物理学', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(2, 1), hours: 2.5, interest: .44, teacherId: 't4', grading: { 試験: 70, 小テスト: 30 }, prereqs: ['pchem'], dates: [['2027-01-27', '期末試験']] },
+  { id: 'eco', name: '生態学', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(3, 2), hours: 1.5, interest: .35, teacherId: 't5', grading: { レポート: 60, 発表: 30, 出席: 10 }, dates: [['2027-01-21', '最終レポート 締切']], changes: ['評価：期末試験を廃止し、レポートと発表に変更'] },
+  { id: 'bioinf', name: 'バイオインフォマティクス', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(3, 4), hours: 2.5, interest: .66, teacherId: 't4', grading: { レポート: 100 } },
+  { id: 'genome', name: 'ゲノム科学', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(4, 2), hours: 2, interest: .6, teacherId: 't2', grading: { 試験: 80, レポート: 20 } },
+  { id: 'signal', name: '細胞シグナル論', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(4, 3), hours: 2.5, interest: .83, teacherId: 't1', grading: { 試験: 50, レポート: 50 } },
+  { id: 'marine', name: '臨海実習', categoryId: 'sel', credits: 1, halves: ['b'], slots: [], intensive: '2月・5日間', hours: .5, interest: .48, teacherId: 't5', grading: { レポート: 50, 出席: 50 } },
+  /* 専門選択（前期） */
+  { id: 'neuro', name: '神経生物学', categoryId: 'sel', credits: 2, halves: ['a'], slots: s(1, 2), hours: 2.5, interest: .77, teacherId: 't1', grading: { 試験: 60, レポート: 40 } },
+  { id: 'immun', name: '免疫学', categoryId: 'sel', credits: 2, halves: ['a'], slots: s(2, 2), hours: 2.5, interest: .55, teacherId: 't2', grading: { 試験: 90, 出席: 10 } },
+  { id: 'biostat', name: '生物統計学', categoryId: 'sel', credits: 2, halves: ['a'], slots: s(1, 3), hours: 2.5, interest: .6, teacherId: 't4', grading: { 試験: 50, 課題: 50 } },
+  { id: 'imaging', name: 'バイオイメージング', categoryId: 'sel', credits: 2, halves: ['a'], slots: s(3, 3), hours: 2, interest: .8, teacherId: 't1', grading: { レポート: 100 } },
+  { id: 'plantmol', name: '植物分子生理学', categoryId: 'sel', credits: 2, halves: ['a'], slots: s(4, 1), hours: 2, interest: .38, teacherId: 't5', grading: { 試験: 70, レポート: 30 } },
+  { id: 'evo', name: '進化生物学', categoryId: 'sel', credits: 2, halves: ['b'], slots: s(1, 4), hours: 2, interest: .52, teacherId: 't5', grading: { 試験: 60, レポート: 40 } },
+  /* 教養・外国語・自由選択 */
+  { id: 'phil', name: '科学哲学', categoryId: 'hum', credits: 2, halves: ['b'], slots: s(3, 2), hours: 1, interest: .55, teacherText: '全学共通', grading: { レポート: 100 }, dates: [['2027-01-28', '期末レポート 締切']] },
+  { id: 'sts', name: '科学技術社会論', categoryId: 'hum', credits: 2, halves: ['a'], slots: s(1, 4), hours: 1, interest: .5, teacherText: '全学共通', grading: { レポート: 70, 出席: 30 } },
+  { id: 'anthro', name: '文化人類学', categoryId: 'hum', credits: 2, halves: ['a'], slots: s(4, 2), hours: 1, interest: .42, teacherText: '全学共通', grading: { 試験: 100 } },
+  { id: 'weather', name: '気象学', categoryId: 'nat', credits: 2, halves: ['b'], slots: s(0, 2), hours: 1, interest: .3, teacherText: '全学共通', grading: { 試験: 100 } },
+  { id: 'eng3', name: '英語演習Ⅲ', categoryId: 'lang', credits: 1, halves: ['b'], slots: s(4, 1), hours: 1, interest: .3, teacherText: '全学共通', grading: { 試験: 50, 出席: 50 }, dates: [['2027-01-29', '期末試験']] },
+  { id: 'prog', name: 'プログラミング演習', categoryId: 'free', credits: 2, halves: ['a'], slots: s(2, 4), hours: 2.5, interest: .57, teacherText: '情報科学', grading: { 課題: 100 } },
+  { id: 'ip', name: '知的財産入門', categoryId: 'free', credits: 2, halves: ['b'], slots: s(2, 2), hours: 1, interest: .25, teacherText: '産学連携', grading: { 試験: 100 } },
+];
+
+/** 資格課程の科目。卒業単位にも履修上限にも数えない（理学部の数え方） */
+const CERT_COURSES = [
+  { id: 'c-edu1', name: '教育原理', halves: ['a'], slots: s(0, 5), hours: 1.5, credits: 2 },
+  { id: 'c-psy', name: '教育心理学', halves: ['b'], slots: s(1, 5), hours: 1.5, credits: 2 },
+  { id: 'c-guide', name: '生徒指導論', halves: ['a'], slots: s(3, 5), hours: 1.5, credits: 2 },
+  { id: 'c-sci1', name: '理科教育法Ⅰ', halves: ['a'], slots: s(2, 5), hours: 2, credits: 2 },
+  { id: 'c-sci2', name: '理科教育法Ⅱ', halves: ['b'], slots: s(2, 5), hours: 2, credits: 2, prereqs: ['c-sci1'] },
+  { id: 'c-prac', name: '教育実習', halves: ['a'], slots: [], hours: 8, credits: 5, prereqs: ['c-sci2'] },
+  { id: 'm-intro', name: '博物館概論', halves: ['b'], slots: s(3, 5), hours: 1.5, credits: 2 },
+  { id: 'm-mat', name: '博物館資料論', halves: ['a'], slots: s(4, 5), hours: 1.5, credits: 2 },
+  { id: 'm-disp', name: '博物館展示論', halves: ['b'], slots: s(4, 5), hours: 1.5, credits: 2 },
+  { id: 'm-prac', name: '博物館実習', halves: ['a'], slots: [], hours: 3, credits: 3, prereqs: ['m-intro'] },
+].map(c => ({ ...c, categoryId: null, countsTowardCap: false, interest: 0, teacherText: '資格課程' }));
+
+const CERTIFICATIONS = [
+  { id: 'teacher', name: '教職（中学・高校 理科）', courseIds: ['c-edu1', 'c-psy', 'c-guide', 'c-sci1', 'c-sci2', 'c-prac'] },
+  { id: 'curator', name: '学芸員', courseIds: ['m-intro', 'm-mat', 'm-disp', 'm-prac'] },
+];
+
+const pastEntries = Object.entries(PAST_COURSES).flatMap(([term, rows]) =>
+  rows.map(([id, name, categoryId, credits, hours]) => ({
+    term,
+    course: { id, name, categoryId, credits, hours, halves: [term.slice(-1)], slots: [], interest: .5, past: true },
+  })));
+
+const COURSES = Object.fromEntries(
+  [...pastEntries.map(e => e.course), ...OPEN_COURSES, ...CERT_COURSES].map(c => [c.id, c]));
+
+/** 配当表で2つの区分に載っていて、どちらに数えるかの読み取りが不確かな科目 */
+const UNSURE_CATEGORY = { bioeth: '配当表の「専門選択」と「自由選択」の両方に載っています' };
+
+/* ---------- 要件モデル ---------- */
+
+const MODEL = {
+  faculty: '理学部', dept: '生物学科', entryYear: 2024,
+  handbook: '理学部 学生便覧 2024年度版',
+  totalMin: 128,
+  cap: 24,
+  categories: [
+    { id: 'base', name: '共通専門基礎', min: 20, max: 20, ruleId: 'R-011' },
+    { id: 'req', name: '専門必修', min: 40, ruleId: 'R-012' },
+    { id: 'sel', name: '専門選択', min: 24, ruleId: 'R-023' },
+    { id: 'hum', name: '教養（人文・社会）', min: 8, max: 12, ruleId: 'R-031' },
+    { id: 'nat', name: '教養（自然・総合）', min: 10, ruleId: 'R-032' },
+    { id: 'lang', name: '外国語', min: 8, ruleId: 'R-040' },
+    { id: 'free', name: '自由選択', min: 6, ruleId: 'R-041' },
+  ],
+  mandatory: [
+    ['cell'], ['biochem1'], ['lab0'], ['mol0'], ['physio'], ['lab1'], ['ecoevo'], ['taxon'], ['infolab'], ['scieng'],
+    ['gen'], ['lab2'], ['semmol', 'semcell'], ['thesis1'], ['thesis2'],
+  ],
+  thesis: { courseIds: ['thesis1', 'thesis2'], minCredits: 100 },
+};
+
+/** ルールの出典。question があるものは、書き方があいまいで教務への確認が必要 */
+const RULES = {
+  'R-001': { title: '卒業に必要な単位の合計', page: 51, value: '128単位以上', text: '卒業に必要な単位数は、合計128単位以上とする。', confidence: .98, approved: true },
+  'R-011': { title: '共通専門基礎', page: 52, value: '20単位', text: '共通専門基礎科目から20単位を修得すること。', confidence: .97, approved: true },
+  'R-012': { title: '専門必修', page: 53, value: '40単位（卒業研究10単位を含む）', text: '専門必修科目40単位をすべて修得すること。演習は2科目のうち1科目を選択する。', confidence: .95, approved: true },
+  'R-023': { title: '専門選択', page: 58, value: '24単位以上', text: '専門選択科目から24単位以上を修得すること。', confidence: .91, approved: true },
+  'R-031': { title: '教養（人文・社会）', page: 59, value: '8単位以上、12単位まで算入', text: '人文系・社会系から8単位以上を修得すること。12単位を超えて修得した単位は、卒業に必要な単位に算入しない。', confidence: .93, approved: true },
+  'R-032': { title: '教養（自然・総合）', page: 59, value: '10単位以上', text: '自然系・総合系から10単位以上を修得すること。', confidence: .94, approved: true },
+  'R-040': { title: '外国語', page: 60, value: '8単位以上', text: '外国語科目から8単位以上を修得すること。', confidence: .96, approved: true },
+  'R-041': { title: '自由選択', page: 60, value: '6単位以上', text: '上記以外に6単位以上を修得すること。', confidence: .9, approved: true },
+  'R-050': { title: '1学期の履修上限', page: 60, value: '24単位', text: '1学期に履修登録できる単位数は、卒業要件に算入する授業科目について24単位を上限とする。', confidence: .95, approved: true },
+  'R-047': { title: '卒業研究を始める条件の「100単位」に、教養と外国語を含むか', page: 61, value: '含むとみなして計算中', text: '卒業研究の履修には、100単位以上の修得を要する。', confidence: .55, approved: false,
+    question: '卒業研究を始める条件の「100単位以上」は、教養科目と外国語を含む修得単位の合計でしょうか。' },
+  'R-052': { title: '集中講義は、履修上限の対象か', page: 60, value: '対象とみなして計算中', text: '（集中講義の扱いについての注記が、訂正①で削除されている）', confidence: .58, approved: false,
+    question: '集中講義（例：臨海実習）は、1学期の履修上限の計算に含まれますか。含まれる場合、どの学期に数えますか。' },
+  'R-058': { title: '他学科の専門科目を「専門選択」に数えられる上限', page: 58, value: '数えないものとして計算中', text: '他学科の専門科目は、学科が認めたものに限り専門選択に算入できる。', confidence: .48, approved: false,
+    question: '他学科の専門科目を「専門選択」に算入できる単位数に上限はありますか。また「学科が認めたもの」の一覧はどこで確認できますか。' },
+};
+
+const VERIFICATION = {
+  1: { name: '自動で読み取っただけ', note: 'まだ誰も便覧と照合していません。卒業の判定は参考です。' },
+  2: { name: '1人が照合済み', note: '登録した人が、便覧のページと照合しました。' },
+  3: { name: '複数人が照合済み', note: '同じ学科・年度の別の利用者が、独立に照合しました。' },
+  4: { name: '公式の成績と一致済み', note: '実際の単位修得状況と、アプリの計算が一致しました。' },
+};
+
+/** 旧カリキュラムの科目を、その年度以降に履修するときの読み替え */
+const EQUIVALENTS = {
+  thesis1: { fromYear: 2028, name: '特別研究Ⅰ', page: 88 },
+  thesis2: { fromYear: 2028, name: '特別研究Ⅱ', page: 88 },
+};
+
+const EXCEPTIONS = ['休学・復学', '留学（単位の認定を含む）', '早期卒業', '履修上限を超える履修', '他学部・他大学の単位の認定', '個別に認められた読み替え'];
+
+/* ---------- 教員 ---------- */
+
+const TEACHERS = {
+  t1: { name: '佐藤 由紀', title: '教授', field: '発生生物学', similarity: .81, identity: .95, identifiedBy: 'researchmap の ID と所属',
+    keywords: ['形態形成', 'シグナル伝達', '発生', 'ゼブラフィッシュ', '器官形成'], matched: ['形態形成', 'シグナル伝達', '発生'], matchedFrom: 'ゼミノート 5月14日「Wntと体軸形成」',
+    summary: '脊椎動物の器官形成で、細胞間シグナルが働く場所と時期を調べている。近年はイメージングと数理モデルを組み合わせている。',
+    grant: '科研費 基盤研究(C) 2024–2026', theses: ['ゼブラフィッシュ鰭再生におけるFGFシグナル', '体節形成の振動子モデルの検証'], prepares: ['dev', 'signal', 'neuro'] },
+  t2: { name: '高橋 健', title: '准教授', field: '分子生物学', similarity: .74, identity: .88, identifiedBy: '所属と論文の共著者（researchmap 未登録）',
+    keywords: ['遺伝子発現', 'クロマチン', '転写制御', '酵母'], matched: ['遺伝子発現'], matchedFrom: '授業ノート「分子生物学基礎 第9回」',
+    summary: '転写制御とクロマチン構造の関係を、出芽酵母で調べている。', grant: '科研費 若手研究 2023–2025', theses: [], prepares: ['mola', 'genome'] },
+  t4: { name: '中村 誠', title: '教授', field: '生物物理学', similarity: .52, identity: .97, identifiedBy: 'researchmap の ID',
+    keywords: ['分子モーター', '1分子計測', 'タンパク質構造'], matched: [], matchedFrom: '',
+    summary: 'モータータンパク質が動く仕組みを、1分子計測で調べている。', grant: '科研費 基盤研究(B) 2022–2026', theses: ['キネシンの歩行速度と負荷の関係'], prepares: ['biophys', 'biostat'] },
+  t5: { name: '小林 葵', title: '講師', field: '生態学', similarity: .31, identity: .62, identifiedBy: '所属のみ（同姓同名の候補が2人いる）',
+    keywords: ['群集生態', '里山', '長期観測'], matched: [], matchedFrom: '',
+    summary: '里山の植物群集が長い時間でどう変わるかを調べている。', grant: null, theses: ['ため池の水生植物群集の20年変化'], prepares: ['eco', 'evo'] },
+};
+
+/* ---------- 本人のデータ（最初の状態） ---------- */
+
+const OFFICIAL_MATCHING = { base: 20, req: 23, sel: 12, hum: 8, nat: 10, lang: 8, free: 6 };
+/** 公式では「生命倫理学」が自由選択に数えられている、という不一致の例 */
+const OFFICIAL_MISMATCHING = { ...OFFICIAL_MATCHING, sel: 10, free: 8 };
+
+const DEMO_STATE = {
+  entryYear: 2024,
+  currentTerm: '2026b',
+  results: pastEntries.map(e => ({ courseId: e.course.id, term: e.term, outcome: 'passed' })),
+  placements: {
+    dev: '2026b', semmol: '2026b', mola: '2026b', gen: '2026b', biophys: '2026b', lab2: '2026b', eco: '2026b', phil: '2026b', eng3: '2026b', marine: '2026b',
+    thesis1: '2027a', neuro: '2027a', immun: '2027a', biostat: '2027a', sts: '2027a',
+    thesis2: '2027b', bioinf: '2027b', evo: '2027b',
+  },
+  official: { asOf: '2026a', credits: OFFICIAL_MATCHING },
+  manual: [{ id: 'm1', name: '経済学入門（経済学部）', credits: 2, categoryId: 'free', basis: '教務学生係の窓口で、算入できると確認', date: '2025-10-02' }],
+  reflections: {
+    lab1: { hours: 5, note: 'レポートの考察に時間がかかった' }, biochem2: { hours: 2.5, note: '' }, micro: { hours: 2, note: '' },
+    infolab: { hours: 4.5, note: 'コードの修正が多い' }, animal: { hours: 2.5, note: '' }, pchem: { hours: 3, note: '数式の復習が必要だった' },
+    bioeth: { hours: 1, note: '' }, scieng: { hours: 2, note: '' },
+  },
+  capOverride: {},
+};
+
+/*
+ * 計算エンジンの結果を「次に何をすればよいか」に変える純粋関数。
+ * 画面の文章は作らず、種類・科目・数値だけを返す。
+ */
+
+/** 公式との不一致を別にして、この計画で卒業要件を満たし、実行もできるか */
+function planWorks(world, state) {
+  const p = progress(world, state);
+  return p.total.short === 0 && p.rows.every(r => r.short === 0) && p.missingMandatory.length === 0 && planIssues(world, state).length === 0;
+}
+
+function removeCourse(state, courseId) {
+  const placements = { ...state.placements };
+  delete placements[courseId];
+  return { ...state, placements };
+}
+
+function placeCourse(state, courseId, term) {
+  return { ...state, placements: { ...state.placements, [courseId]: term } };
+}
+
+/** 画面に並べる学期。今の学期から、4年の最後か計画の最後の遅いほうまで */
+function planTerms(state) {
+  const lastPlaced = Object.values(state.placements).sort().at(-1) ?? state.currentTerm;
+  const regular = `${state.entryYear + 3}b`;
+  return termRange(state.currentTerm, lastPlaced > regular ? lastPlaced : regular);
+}
+
+/** term が始まる前に修得している見込みの単位。only を渡すと、その区分だけを数える */
+function creditsBefore(world, state, term, only) {
+  const placements = Object.fromEntries(Object.entries(state.placements).filter(([, t]) => t < term));
+  return progress(world, { ...state, placements }).rows
+    .filter(r => !only || only.includes(r.categoryId))
+    .reduce((sum, r) => sum + r.earned + r.manual + r.planned, 0);
+}
+
+/** 重なった科目のうち、どれを残すと何が起きるか。おすすめ順 */
+function conflictOptions(world, state, issue) {
+  return issue.courseIds.map(keepId => {
+    const dropped = issue.courseIds.filter(id => id !== keepId);
+    const next = dropped.reduce(removeCourse, state);
+    const p = progress(world, next);
+    const otherIssues = planIssues(world, next);
+    return {
+      keepId, dropped, state: next,
+      works: p.total.short === 0 && p.rows.every(r => r.short === 0) && p.missingMandatory.length === 0,
+      surplus: p.total.counted - p.total.min, short: p.total.short,
+      shortRows: p.rows.filter(r => r.short > 0), missingMandatory: p.missingMandatory,
+      issuesLeft: otherIssues.length,
+      interestLost: dropped.reduce((sum, id) => sum + world.courses[id].interest, 0),
+    };
+  }).sort((a, b) => b.works - a.works || a.issuesLeft - b.issuesLeft || a.interestLost - b.interestLost);
+}
+
+/** この学期に足せるか。足すと増える問題を返す（空なら足せる） */
+function newIssuesIfPlaced(world, state, courseId, term) {
+  const key = i => JSON.stringify([i.kind, i.term, i.courseId ?? i.courseIds ?? null, i.day ?? null, i.period ?? null]);
+  const before = new Set(planIssues(world, state).map(key));
+  return planIssues(world, placeCourse(state, courseId, term)).filter(i => !before.has(key(i)));
+}
+
+const ADVICE_STAY = { interest: 0.05, balance: 0.05, days: 0, stay: 20 };
+
+function adviceReplan(world, original, state, extra = {}) {
+  const currentIsClean = !planIssues(world, state).some(i => i.term === state.currentTerm);
+  const plan = earliestPlan(world, state, {
+    from: state.currentTerm, latest: `${state.entryYear + 7}b`, weights: ADVICE_STAY,
+    locked: currentIsClean ? [state.currentTerm] : [], ...extra,
+  });
+  if (!plan) return { kind: 'impossible' };
+  const before = graduationTerm(world, original);
+  return {
+    kind: plan.graduation > before ? 'delay' : 'replan', graduation: plan.graduation, before,
+    diff: diffPlacements(original.placements, plan.placements), state: plan.state,
+  };
+}
+
+/** 今学期の重なりを、おすすめの残し方で解消した状態。学期が終わった後の試算の出発点にする */
+function adviceSettle(world, state) {
+  const clash = planIssues(world, state).find(i => i.kind === 'conflict' && i.term === state.currentTerm);
+  return clash ? adviceSettle(world, conflictOptions(world, state, clash)[0].state) : state;
+}
+
+/** 今学期のこの科目を落としたら。計画の変更がいらなければ 'none' */
+function dropScenario(world, original, courseId) {
+  const settled = adviceSettle(world, original);
+  const state = settled.placements[courseId] ? settled : original;
+  const failed = afterFailing(world, state, courseId);
+  if (planWorks(world, failed)) return { kind: 'none', graduation: graduationTerm(world, failed), before: graduationTerm(world, state) };
+  return adviceReplan(world, state, failed);
+}
+
+function certScenario(world, state, courseIds) {
+  const passed = new Set(state.results.filter(r => r.outcome === 'passed').map(r => r.courseId));
+  return adviceReplan(world, state, state, { forced: courseIds.filter(id => !passed.has(id)), locked: [] });
+}
+
+/** 通わない学期がある場合の参考試算。卒業できるかの判定には使わない */
+function awayScenario(world, state, blocked, equivalents) {
+  const result = adviceReplan(world, state, state, { blocked });
+  if (!result.state) return result;
+  const renamed = Object.entries(result.state.placements)
+    .filter(([id, term]) => equivalents[id] && Number(term.slice(0, 4)) >= equivalents[id].fromYear)
+    .map(([id]) => id);
+  return { ...result, renamed };
+}
+
+/** 今の計画をなるべく変えずに、指定した科目を入れる */
+function includeCourses(world, state, courseIds) {
+  const passed = new Set(state.results.filter(r => r.outcome === 'passed').map(r => r.courseId));
+  const forced = courseIds.filter(id => !passed.has(id));
+  if (forced.every(id => state.placements[id])) return { kind: 'already' };
+  const plan = solve(world, state, { terms: planTerms(state), weights: ADVICE_STAY, forced });
+  if (!plan.feasible) return { kind: 'impossible' };
+  return { kind: 'replan', diff: diffPlacements(state.placements, plan.placements), state: plan.state };
+}
+
+const PLAN_PRESETS = [
+  { id: 'interest', name: '関心を優先', weights: { interest: 10, balance: 0.5, days: 0.2 } },
+  { id: 'balance', name: '負担をならす', weights: { interest: 0.5, balance: 10, days: 0.2 } },
+  { id: 'days', name: '通学日を減らす', weights: { interest: 0.5, balance: 0.5, days: 10 } },
+];
+
+function buildPlan(world, state, weights, lockCurrent) {
+  const plan = solve(world, state, { terms: planTerms(state), weights, locked: lockCurrent ? [state.currentTerm] : [] });
+  return { ...plan, metrics: planMetrics(world, plan.state), diff: diffPlacements(state.placements, plan.placements) };
+}
+
+/**
+ * あいまいなルールの答えが逆だったとき、計画が崩れるか。
+ * どのルールも、今は学生に安全な側（または断定できない側）で計算している。
+ */
+const RULE_CHECKS = {
+  'R-047': (world, state) => {
+    const start = world.model.thesis.courseIds.map(id => state.placements[id]).filter(Boolean).sort()[0];
+    if (!start) return { matters: false };
+    const narrow = creditsBefore(world, state, start, ['base', 'req', 'sel', 'free']);
+    return { matters: narrow < world.model.thesis.minCredits, start, credits: narrow, minCredits: world.model.thesis.minCredits };
+  },
+  'R-052': (world, state) => {
+    const courses = Object.fromEntries(Object.entries(world.courses).map(([id, c]) => [id, c.intensive ? { ...c, countsTowardCap: false } : c]));
+    return { matters: planIssues({ ...world, courses }, state).length !== planIssues(world, state).length };
+  },
+  'R-058': (world, state) => ({ matters: progress(world, state).rows.some(r => r.categoryId === 'sel' && r.short > 0) }),
+};
+
+/** 要確認リスト。答えで計画が変わるものを先に */
+function openQuestions(world, state, rules, asked) {
+  return Object.keys(rules).filter(id => rules[id].question)
+    .map(id => ({ ruleId: id, asked: Boolean(asked[id]), ...RULE_CHECKS[id](world, state) }))
+    .sort((a, b) => a.asked - b.asked || b.matters - a.matters || a.ruleId.localeCompare(b.ruleId));
+}
+
+/** ホームに出す「やること」。先頭の1件だけを大きく見せる */
+function todoList(world, state, rules, asked) {
+  const a = assess(world, state);
+  const now = a.issues.filter(i => i.term === state.currentTerm);
+  const later = a.issues.filter(i => i.term !== state.currentTerm);
+  const short = a.progress.total.short > 0 || a.progress.rows.some(r => r.short > 0) || a.progress.missingMandatory.length > 0;
+  const questions = openQuestions(world, state, rules, asked).filter(q => !q.asked);
+  const lottery = Object.entries(state.placements)
+    .filter(([id, t]) => t === state.currentTerm && world.courses[id].lottery && lotteryFallbacks(world, state, id).length === 0).map(([id]) => id);
+  return [
+    ...(a.mismatches.length ? [{ kind: 'mismatch', mismatches: a.mismatches }] : []),
+    ...now.map(issue => ({ kind: 'issue', now: true, issue })),
+    ...(short ? [{ kind: 'short', progress: a.progress }] : []),
+    ...later.map(issue => ({ kind: 'issue', now: false, issue })),
+    ...questions.filter(q => q.matters).map(question => ({ kind: 'question', question })),
+    ...lottery.map(courseId => ({ kind: 'lottery', courseId })),
+    ...(questions.some(q => !q.matters) ? [{ kind: 'questions', count: questions.filter(q => !q.matters).length }] : []),
+  ];
+}
+
+/** 今学期の科目の、これからの締切と試験 */
+function upcomingDates(world, state, todayIso) {
+  return Object.entries(state.placements).filter(([, t]) => t === state.currentTerm)
+    .flatMap(([id]) => (world.courses[id].dates ?? []).map(([date, title]) => ({ courseId: id, date, title })))
+    .filter(d => d.date >= todayIso)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.courseId.localeCompare(b.courseId));
+}
+
+
+/* 画面。判定や数値は engine.js と advice.js の結果だけを使い、ここでは文章と見た目を作る。 */
+
+const world = { model: MODEL, courses: COURSES };
+const DAYS = ['月', '火', '水', '木', '金'];
+const STORE_KEY = 'risyu-plan-1';
+
+/* ---------- 保存する状態 ---------- */
+
+const freshDoc = () => ({ version: 1, plan: structuredClone(DEMO_STATE), asked: {}, verification: 3 });
+let doc = loadDoc();
+let undoDoc = null;
+let view = { compareId: null, lockCurrent: false, custom: { interest: 5, balance: 5, days: 5 }, filter: { q: '', cat: '', sort: 'interest' } };
+
+function loadDoc() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY));
+    return saved && checkDoc(saved) === null ? saved : freshDoc();
+  } catch { return freshDoc(); }
+}
+
+/** 読み込んだデータの形を確かめる。問題があれば理由を、なければ null を返す */
+function checkDoc(d) {
+  if (d?.version !== 1 || !d.plan || typeof d.plan !== 'object') return 'この画面で書き出したファイルではありません';
+  const p = d.plan;
+  if (!Array.isArray(p.results) || !Array.isArray(p.manual) || !p.placements || !p.reflections || !p.capOverride || !d.asked || !VERIFICATION[d.verification]) return '必要な項目が欠けています';
+  const ids = [...p.results.map(r => r.courseId), ...Object.keys(p.placements), ...Object.keys(p.reflections)];
+  if (ids.some(id => !Object.hasOwn(COURSES, id))) return '知らない科目が含まれています';
+  if (![p.currentTerm, ...Object.values(p.placements), ...p.results.map(r => r.term)].every(t => /^\d{4}[ab]$/.test(t))) return '学期の書き方が違います';
+  const catIds = MODEL.categories.map(c => c.id);
+  const isCredit = n => Number.isFinite(n) && n >= 0;
+  if (!p.manual.every(m => isCredit(m.credits) && catIds.includes(m.categoryId))) return '手入力の単位が正しくありません';
+  if (p.official && !catIds.every(id => isCredit(p.official.credits?.[id]))) return '公式の単位が正しくありません';
+  if (!Object.values(p.reflections).every(r => isCredit(r?.hours))) return '記録した時間が正しくありません';
+  return null;
+}
+
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(doc)); return true; } catch { return false; }
+}
+
+/** 変更を1か所で確定する。どの変更も、結果の一言と「元に戻す」が付く */
+function commit(change, message) {
+  undoDoc = doc;
+  doc = { ...doc, ...change };
+  const saved = save();
+  closeSheet();
+  render();
+  toast(message + (saved ? '' : '（この端末には保存できませんでした）'), true);
+}
+const commitPlan = (plan, message) => commit({ plan }, message);
+
+/* ---------- 文章の部品 ---------- */
+
+const h = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const termName = t => `${t.slice(0, 4)}年${t.endsWith('a') ? '前期' : '後期'}`;
+const termGrade = t => gradeLabel(t, doc.plan.entryYear);
+const courseName = id => COURSES[id].name;
+const names = ids => ids.map(id => `「${courseName(id)}」`).join('');
+const groupName = group => group.length > 1 ? `${names(group)}のどちらか` : names(group);
+const catOf = id => MODEL.categories.find(c => c.id === id);
+const catName = id => id === null ? '資格課程' : catOf(id).name;
+const hours = n => `${Number(n.toFixed(1))}時間`;
+const gradDate = t => { const g = graduationMonth(t); return `${g.year}年${g.month}月`; };
+const slotText = c => c.slots.length ? `${DAYS[c.slots[0].day]}${c.slots.map(x => x.period).join('・')}` : c.intensive ? `集中 ${c.intensive}` : '時間割なし';
+const teacherOf = c => c.teacherId ? TEACHERS[c.teacherId].name : c.teacherText ?? '';
+const dateText = iso => { const [y, m, d] = iso.split('-').map(Number); return `${m}月${d}日（${'日月火水木金土'[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`; };
+const passedTerm = id => doc.plan.results.find(r => r.courseId === id && r.outcome === 'passed')?.term;
+const isMandatory = id => MODEL.mandatory.some(g => g.includes(id));
+
+const ICONS = {
+  home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
+  progress: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.5 2.5 4.6-5"/>',
+  plan: '<path d="M4 6h6v5H4zM4 15h6v5H4zM14 6h6v5h-6zM14 15h6v5h-6z"/>',
+  timetable: '<path d="M4 6h16v14H4zM4 10h16M9 10v10M15 10v10M8 3v3M16 3v3"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+};
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+
+/** 画面の先頭に置く「問い」と「答え」。tone: ok / warn / bad / info */
+const answer = ({ q, tone, title, body = '', acts = '' }) => `<header class="answer ${tone}"><p class="q">${q}</p>
+  <h1><span class="mark" aria-hidden="true">${{ ok: '✓', warn: '!', bad: '×', info: 'i' }[tone]}</span><span>${title}</span></h1>
+  ${body ? `<p>${body}</p>` : ''}${acts ? `<div class="acts">${acts}</div>` : ''}</header>`;
+const section = (title, body, note = '', side = '') => `<section class="sec"><div class="head"><h2>${title}</h2>${side}</div>${note ? `<p class="sub">${note}</p>` : ''}${body}</section>`;
+const btn = (label, act, arg = '', cls = '') => `<button class="btn ${cls}" data-act="${act}" data-arg="${h(arg)}">${label}</button>`;
+const goBtn = (label, to, cls = '') => `<a class="btn ${cls}" href="#${to}">${label}</a>`;
+const rowLink = (to, main, small = '', right = '', key = '') => `<li><a class="row" href="#${to}">${key ? `<span class="k">${key}</span>` : ''}<span class="t">${main}${small ? `<small>${small}</small>` : ''}</span>${right ? `<span class="r">${right}</span>` : ''}<span class="chev"></span></a></li>`;
+const tabs = (items, current) => `<nav class="tabs">${items.map(([to, label]) => `<a href="#${to}" class="${to === current ? 'on' : ''}" ${to === current ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+
+function issueText(i) {
+  const c = i.courseId ? names([i.courseId]) : '';
+  return {
+    conflict: () => `${termName(i.term)}の${DAYS[i.day]}曜${i.period}限で、${names(i.courseIds)}が重なっています`,
+    cap: () => `${termName(i.term)}が${i.credits}単位で、履修上限の${i.cap}単位を超えています`,
+    notOffered: () => `${c}は、${i.term.endsWith('a') ? '前期' : '後期'}には開講していません`,
+    prereq: () => `${termName(i.term)}の${c}より前に、${names([i.missing].flat())}の修得が必要です`,
+    repeat: () => `${c}はもう修得しています。計画から外してください`,
+    thesis: () => i.missing.length
+      ? `${termName(i.term)}の卒業研究より前に、${i.missing.map(groupName).join('、')}を修得する必要があります`
+      : `${termName(i.term)}に卒業研究を始めるには、その前に${i.minCredits}単位が必要です。今の計画では${i.credits}単位です`,
+  }[i.kind]();
+}
+
+function shortText(p) {
+  const parts = p.rows.filter(r => r.short > 0).map(r => `${catName(r.categoryId)}があと${r.short}単位`);
+  if (p.missingMandatory.length) parts.push(`必修の${p.missingMandatory.map(groupName).join('、')}が計画に入っていません`);
+  if (!parts.length && p.total.short) parts.push(`区分ごとの条件は足りていますが、合計があと${p.total.short}単位足りません`);
+  return `${parts.join('。')}。`.replace(/。。$/, '。');
+}
+
+/** どの画面でも同じ言葉で判定を伝える */
+function verdict(a, plan) {
+  const p = a.progress;
+  const reference = doc.verification === 1 ? '<br>便覧の読み取りをまだ誰も照合していないので、この結果は参考です。' : '';
+  if (a.verdict === 'mismatch') {
+    const list = a.mismatches.map(m => `${catName(m.categoryId)}は公式${m.official}・アプリ${m.own}`).join('、');
+    return { tone: 'bad', title: '公式の単位とアプリの計算が合いません', body: `${list}。原因が分かるまで、卒業できるかどうかは判定しません。` };
+  }
+  if (a.verdict === 'short') return { tone: 'bad', title: 'この計画では、卒業の条件に届きません', body: shortText(p) + reference };
+  if (a.verdict === 'issues') return { tone: 'warn', title: '単位は足りますが、このままでは履修できません', body: a.issues.map(issueText).join('。<br>') + '。' + reference };
+  const surplus = p.total.counted - p.total.min;
+  const room = surplus === 0 ? '余りはないので、1科目でも落とすと足りなくなります。' : `余裕は${surplus}単位です。`;
+  if (a.verdict === 'complete') return { tone: 'ok', title: '卒業に必要な単位は、もう揃っています', body: `必要な${p.total.min}単位に対して${p.total.counted}単位。${room}${reference}` };
+  return { tone: doc.verification === 1 ? 'info' : 'ok', title: `計画どおりに取れば、${gradDate(graduationTerm(world, plan))}に卒業できます`, body: `必要な${p.total.min}単位に対して${p.total.counted}単位。${room}${reference}` };
+}
+
+/** 変更した直後の一言 */
+function effect(plan) {
+  const a = assess(world, plan);
+  if (a.verdict === 'mismatch') return '公式の単位との不一致が残っています';
+  if (a.verdict === 'short') return '卒業の条件に届かなくなります';
+  if (a.verdict === 'issues') return `直すところが${a.issues.length}件あります`;
+  const surplus = a.progress.total.counted - a.progress.total.min;
+  return surplus ? `卒業できます（余裕${surplus}単位）` : '卒業できます（単位はちょうど）';
+}
+
+function diffHtml(diff) {
+  const line = (label, list, text) => list.length ? `<div><span>${label}</span><p>${list.map(text).join('、')}</p></div>` : '';
+  const out = line('足す', diff.added, x => `${courseName(x.courseId)}（${termName(x.term)}）`)
+    + line('移す', diff.moved, x => `${courseName(x.courseId)}（${termName(x.from)} → ${termName(x.to)}）`)
+    + line('外す', diff.removed, x => `${courseName(x.courseId)}（${termName(x.term)}）`);
+  return out ? `<div class="diff">${out}</div>` : '<p class="sub">入れ替わる科目はありません。</p>';
+}
+const diffCount = d => d.added.length + d.removed.length + d.moved.length;
+
+/* ---------- 時間のかかる計算（画面を出したあとに1つずつ進める） ---------- */
+
+const jobs = new Map();
+let jobTimer = 0;
+let pageIsWaiting = false;
+const planKey = plan => JSON.stringify([plan.placements, plan.results, plan.manual, plan.official, plan.reflections, plan.capOverride]);
+
+/** 計算済みなら結果を、まだなら undefined を返して順番に計算する */
+function later(name, run) {
+  const key = `${name}|${planKey(doc.plan)}`;
+  if (!jobs.has(key)) jobs.set(key, { run });
+  const job = jobs.get(key);
+  if (!('value' in job)) {
+    pageIsWaiting = true;
+    if (!jobTimer) jobTimer = setTimeout(runJobs, 30);
+  }
+  return job.value;
+}
+function runJobs() {
+  jobTimer = 0;
+  const current = planKey(doc.plan);
+  const until = performance.now() + 60;
+  for (const [key, job] of jobs) {
+    if (!key.endsWith(`|${current}`)) { jobs.delete(key); continue; }
+    if ('value' in job) continue;
+    job.value = job.run();
+    if (performance.now() > until) break;
+  }
+  if ([...jobs.values()].some(j => !('value' in j))) jobTimer = setTimeout(runJobs, 0);
+  if (pageIsWaiting) renderPage();
+}
+
+const currentCourses = () => Object.keys(doc.plan.placements).filter(id => doc.plan.placements[id] === doc.plan.currentTerm);
+/** 今学期の科目ごとの「落としたら」。まだ計算中なら null */
+function dropResults() {
+  const plan = doc.plan;
+  const list = currentCourses().filter(id => COURSES[id].categoryId !== null).map(id => ({ id, result: later(`drop:${id}`, () => dropScenario(world, plan, id)) }));
+  return list.every(x => x.result) ? list : null;
+}
+const isSerious = r => r.kind === 'delay' || r.kind === 'impossible';
+
+/* ---------- ホーム ---------- */
+
+const TODO_VIEW = {
+  mismatch: t => ({ tone: 'bad', title: '公式の単位とアプリの計算が合いません', body: `${t.mismatches.map(m => catName(m.categoryId)).join('と')}で差があります。先に原因を確かめましょう。`, to: 'progress', label: '合わない区分を見る' }),
+  issue: t => ({
+    tone: t.now ? 'bad' : 'warn', title: issueText(t.issue).replace(t.now && t.issue.kind === 'conflict' ? `${termName(t.issue.term)}の` : '', ''),
+    body: t.now ? `履修登録の締切は${REGISTRATION_DEADLINE}です。` : 'まだ先の学期なので、今のうちに計画を直せます。',
+    to: t.issue.kind === 'conflict' || t.issue.kind === 'cap' ? `timetable/${t.issue.term}` : 'plan', label: '直す',
+  }),
+  short: t => ({ tone: 'bad', title: '計画どおりに取っても、卒業の条件に届きません', body: shortText(t.progress), to: 'plan', label: '計画に科目を足す' }),
+  question: t => ({ tone: 'warn', title: '教務に確認しないと、卒業研究を始められるか決まりません', body: `${RULES[t.question.ruleId].title}が、便覧からは読み取れません。含まない場合は${t.question.credits}単位で、条件の${t.question.minCredits}単位に届きません。`, to: 'questions', label: '質問の文面を見る' }),
+  lottery: t => ({ tone: 'warn', title: `${names([t.courseId])}の抽選に外れたときの代わりがありません`, to: `timetable/${doc.plan.currentTerm}`, label: '時間割を見る' }),
+  questions: t => ({ tone: 'info', title: `便覧のあいまいな点が${t.count}件あります`, body: '答えがどちらでも、今の計画は変わりません。', to: 'questions', label: '見る' }),
+};
+
+function homePage() {
+  const plan = doc.plan;
+  const a = assess(world, plan);
+  const todos = todoList(world, plan, RULES, doc.asked).map(t => TODO_VIEW[t.kind](t));
+  const [first, ...rest] = todos;
+  const top = first
+    ? answer({ q: 'いま、やること', tone: first.tone, title: first.title, body: first.body, acts: goBtn(first.label, first.to, 'pri') })
+    : answer({ q: 'いま、やること', tone: 'ok', title: '急いでやることはありません', body: '計画に問題はなく、確認待ちの項目もありません。' });
+  const p = a.progress;
+  const good = a.verdict === 'meets' || a.verdict === 'complete';
+  const credits = termCredits(world, plan, plan.currentTerm);
+  const today = currentCourses().map(id => COURSES[id]).filter(c => c.slots.some(s => s.day === DEMO_TODAY.day)).sort((x, y) => x.slots[0].period - y.slots[0].period);
+  const drops = dropResults();
+  const serious = drops?.filter(d => isSerious(d.result));
+  return top
+    + (rest.length ? section(`そのあとに${rest.length}件`, `<ul class="rows">${rest.map(t => rowLink(t.to, t.title)).join('')}</ul>`) : '')
+    + `<dl class="facts">
+        <div><dt>卒業の見込み</dt><dd>${good ? gradDate(graduationTerm(world, plan)) : '未定'}${good ? '' : ' <small>上の件を直すと決まります</small>'}</dd></div>
+        <div><dt>修得した単位</dt><dd class="num">${p.total.earned + p.total.manual}<small> / ${p.total.min}単位</small></dd></div>
+        <div><dt>今学期の登録</dt><dd class="num">${credits}<small> / 上限${plan.capOverride[plan.currentTerm] ?? MODEL.cap}単位</small></dd></div>
+      </dl>`
+    + section('今学期、落とすと卒業が延びる科目',
+      !drops ? '<p class="sub">計算しています…</p>'
+        : serious.length ? `<ul class="rows">${serious.map(d => rowLink(`course/${d.id}`, courseName(d.id), dropText(d.result))).join('')}</ul>`
+          : '<p>ありません。どの科目を1つ落としても、計画の入れ替えで間に合います。</p>')
+    + section(`今日の授業（${DEMO_TODAY.label.slice(5)}）`, today.length
+      ? `<ul class="rows">${today.map(c => rowLink(`course/${c.id}`, c.name, h(teacherOf(c)), '', `${c.slots.map(s => s.period).join('・')}限`)).join('')}</ul>` : '<p class="sub">今日の授業はありません。</p>');
+}
+
+function dropText(r) {
+  return {
+    none: () => '計画を変えなくても間に合います',
+    replan: () => `${diffCount(r.diff)}科目を組み替えれば、卒業は${gradDate(r.graduation)}のままです`,
+    delay: () => `卒業が${gradDate(r.before)}から${gradDate(r.graduation)}に延びます`,
+    impossible: () => '組み直せる計画が見つかりません。教務学生係に相談してください',
+  }[r.kind]();
+}
+
+/* ---------- 卒業進捗 ---------- */
+
+function progressPage() {
+  const plan = doc.plan;
+  const a = assess(world, plan);
+  const p = a.progress;
+  const wrong = new Set(a.mismatches.map(m => m.categoryId));
+  const focus = a.mismatches.length ? btn('原因を調べる', 'category', a.mismatches.at(0).categoryId, 'pri')
+    : a.verdict === 'short' ? goBtn('計画に科目を足す', 'plan', 'pri')
+      : a.issues.length ? goBtn('直す', ['conflict', 'cap'].includes(a.issues[0].kind) ? `timetable/${a.issues[0].term}` : 'plan', 'pri') : '';
+  const row = r => {
+    const max = Math.max(r.min, r.counted);
+    const have = r.earned + r.manual;
+    const lack = r.short > 0 || wrong.has(r.categoryId);
+    const state = wrong.has(r.categoryId) ? '<span class="flag bad">× 公式と違う</span>' : r.short ? `<span class="flag bad">× あと${r.short}単位</span>` : r.status === 'done' ? '✓ 修得済み' : '計画どおりで足りる';
+    return `<li><button class="prog ${r.status === 'done' && !lack ? 'done' : ''} ${lack ? 'lack' : ''}" data-act="category" data-arg="${r.categoryId}">
+      <span>${catName(r.categoryId)}</span><span class="bar" aria-hidden="true"><i style="width:${Math.min(100, r.counted / max * 100)}%"></i><i style="width:${Math.min(100, have / max * 100)}%"></i></span>
+      <span class="r num">${have} / ${r.min}</span><span class="st">${state}</span><span class="chev"></span></button></li>`;
+  };
+  const start = MODEL.thesis.courseIds.map(id => plan.placements[id]).filter(Boolean).sort()[0];
+  const before = start && creditsBefore(world, plan, start);
+  const basis = p.basis === 'official' ? `大学が発行した単位修得状況（${termName(plan.official.asOf)}まで）をもとにしています。` : '公式の単位がまだ入力されていないので、アプリの計算をもとにしています。';
+  return answer({ q: 'このまま卒業できる？', ...verdict(a, plan), acts: focus })
+    + section('区分ごとの単位', `<ul class="rows">${p.rows.map(row).join('')}</ul><p class="key"><span><i style="background:var(--brand)"></i>修得済み</span><span><i style="background:#a9c0f2"></i>これからの計画</span></p>`, `${basis}区分を押すと、内訳と便覧の出典が見られます。`)
+    + section('卒業研究を始める条件', start
+      ? `<ul class="rows"><li><button class="row" data-act="rule" data-arg="R-047"><span class="t">始める前に${MODEL.thesis.minCredits}単位<small>${termName(start)}から始める計画です。その前に${before}単位になる見込みです</small></span><span class="r">${before >= MODEL.thesis.minCredits ? '届く' : '<span class="flag bad">× 届かない</span>'}</span><span class="chev"></span></button></li></ul>`
+      : '<p>卒業研究が、まだ計画に入っていません。</p>');
+}
+
+function categorySheet(id) {
+  const plan = doc.plan;
+  const p = progress(world, plan);
+  const r = p.rows.find(x => x.categoryId === id);
+  const cat = catOf(id);
+  const own = earnedByCategory(world, plan)[id];
+  const mine = plan.results.filter(x => x.outcome === 'passed' && COURSES[x.courseId].categoryId === id).map(x => x.courseId);
+  const next = Object.keys(plan.placements).filter(x => COURSES[x].categoryId === id && !passedTerm(x));
+  const bad = plan.official && plan.official.credits[id] !== own;
+  const suspects = bad ? mismatchCandidates(world, plan).filter(c => c.from === id || c.to === id).sort((x, y) => (y.courseId in UNSURE_CATEGORY) - (x.courseId in UNSURE_CATEGORY)) : [];
+  const first = suspects[0];
+  const known = first && UNSURE_CATEGORY[first.courseId];
+  const manual = plan.manual.filter(m => m.categoryId === id);
+  const over = r.earned + r.manual + r.planned - r.counted;
+  const list = ids => ids.map(x => `${courseName(x)}（${COURSES[x].credits}）`).join('、') || 'なし';
+  openSheet(cat.name, `
+    ${bad ? `<div><h3>公式は${plan.official.credits[id]}単位、アプリの計算は${own}単位です</h3>
+      ${!first ? '<p>1科目の区分違いでは説明できません。成績の取り込み漏れがないか確かめてください。</p>'
+    : known ? `<p>${names([first.courseId])}を、アプリは「${catName(first.from)}」、大学は「${catName(first.to)}」に数えている可能性が高いです。この科目は、${known}。</p>`
+      : `<p>次のどれか1科目を、アプリは「${catName(first.from)}」、大学は「${catName(first.to)}」に数えていると、差の説明がつきます。${suspects.slice(0, 6).map(x => courseName(x.courseId)).join('、')}。</p>`}
+      <div class="acts">${goBtn('公式の単位を確かめる', 'settings/official', known ? '' : 'pri')}${known ? btn('教務への質問文を作る', 'askMismatch', first.courseId, 'pri') : ''}</div></div>` : ''}
+    <dl class="kv"><dt>必要</dt><dd>${cat.min}単位以上${cat.max ? `（${cat.max}単位まで卒業単位に数える）` : ''}</dd>
+      <dt>修得済み</dt><dd>${r.earned}単位${r.manual ? `と、手入力${r.manual}単位` : ''}</dd><dt>計画</dt><dd>${r.planned}単位</dd>
+      ${over > 0 ? `<dt>数えない分</dt><dd>上限を超える${over}単位は、卒業単位に入りません</dd>` : ''}</dl>
+    <div><h3>修得済みの科目</h3><p>${list(mine)}</p>${manual.map(m => `<p>手入力：${h(m.name)}（${m.credits}）</p>`).join('')}</div>
+    <div><h3>これから取る科目</h3><p>${list(next)}</p></div>${ruleBody(cat.ruleId)}`);
+}
+
+const confidenceText = c => c >= 0.9 ? '確か' : c >= 0.7 ? 'ほぼ確か' : '不確か';
+function ruleBody(id) {
+  const r = RULES[id];
+  return `<div><h3>便覧の記述</h3><p class="quote">${r.text}</p><p class="sub">${MODEL.handbook} p.${r.page}　読み取り：${confidenceText(r.confidence)}（${r.confidence.toFixed(2)}）　${r.approved ? '人が照合済み' : '照合できていません'}</p>
+    <p><a href="#feedback/${id}">読み取りの誤りを報告する</a></p></div>`;
+}
+function ruleSheet(id) {
+  openSheet(RULES[id].title, `<p>${RULES[id].value}</p>${ruleBody(id)}${RULES[id].question ? `<div class="acts">${goBtn('教務への質問文を見る', 'questions')}</div>` : ''}`);
+}
+
+/* ---------- 履修計画 ---------- */
+
+const PLAN_TABS = [['plan', '計画を見る・直す'], ['plan/compare', '別の案と比べる'], ['plan/if', 'もしも']];
+
+function planPage(tab) {
+  const current = tab ? `plan/${tab}` : 'plan';
+  const a = assess(world, doc.plan);
+  const v = verdict(a, doc.plan);
+  const firstClash = a.issues.find(i => i.kind === 'conflict' || i.kind === 'cap');
+  return answer({ q: 'この計画で大丈夫？', ...v, acts: tab ? '' : a.verdict === 'mismatch' ? goBtn('合わない区分を見る', 'progress', 'pri') : a.verdict === 'issues' && firstClash ? goBtn('時間割で直す', `timetable/${firstClash.term}`, 'pri') : a.verdict === 'short' ? btn('科目を足す', 'pick', '', 'pri') : '' })
+    + tabs(PLAN_TABS, current)
+    + (tab === 'compare' ? compareView() : tab === 'if' ? ifView() : planView(a));
+}
+
+function planView(a) {
+  const terms = planTerms(doc.plan);
+  const bad = id => a.issues.some(i => i.courseId === id || i.courseIds?.includes(id));
+  const column = t => {
+    const ids = Object.keys(doc.plan.placements).filter(id => doc.plan.placements[id] === t).sort((x, y) => isMandatory(y) - isMandatory(x) || COURSES[y].credits - COURSES[x].credits);
+    return `<div><h3>${termName(t)}<span class="num">${termCredits(world, doc.plan, t)}単位</span></h3><ul class="rows">
+      ${ids.map(id => `<li><button class="row" data-act="course" data-arg="${id}"><span class="t">${courseName(id)}${bad(id) ? ' <span class="flag">!</span>' : ''}</span><span class="r sub num">${COURSES[id].credits}</span></button></li>`).join('')}
+      <li><button class="row sub" data-act="pick" data-arg="${t}">＋ 科目を足す</button></li></ul></div>`;
+  };
+  return loadSection(terms) + section('学期ごとの科目', `<div class="board">${terms.map(column).join('')}</div>`, '科目を押すと、別の学期へ移したり、外したりできます。');
+}
+
+/** 学期の負担。過去の自分の範囲と比べるブレットグラフ（帯と線の意味は凡例に書く） */
+function loadSection(terms) {
+  const plan = doc.plan;
+  const past = pastHoursRange(world, plan);
+  const rows = terms.map(t => {
+    const ids = Object.keys(plan.placements).filter(id => plan.placements[id] === t);
+    const heavy = ids.map(id => ({ id, h: courseHours(world, plan, id) })).sort((x, y) => y.h - x.h).slice(0, 2);
+    return { t, value: termHours(world, plan, t), heavy };
+  });
+  const top = Math.max(5, Math.ceil(Math.max(past?.max ?? 0, ...rows.map(r => r.value)) / 5) * 5);
+  const x = v => `${v / top * 100}%`;
+  const over = past ? rows.filter(r => r.value > past.max + 0.5) : [];
+  const say = r => {
+    if (!past) return '';
+    if (r.value > past.max + 0.5) return `<span class="flag">! これまでより週${hours(r.value - past.max)}多い</span>`;
+    return r.value < past.min ? 'これまでより少ない' : 'これまでと同じくらい';
+  };
+  const title = !past ? '授業外の学習時間' : over.length ? `${over.map(r => termName(r.t)).join('と')}は、これまでで一番忙しくなります` : 'どの学期も、これまでにこなした忙しさの範囲です';
+  const { factor, count } = calibration(world, plan);
+  const basis = count >= 3 ? `あなたが記録した${count}科目の実際の時間に合わせて、シラバスからの推定を${factor.toFixed(2)}倍にしています。` : 'シラバスからの推定です。受講した科目の時間を3つ以上記録すると、あなたに合わせて補正します。';
+  const body = `<div class="load">${rows.map(r => `<div><b>${termName(r.t)}</b></div>
+      <div class="track" role="img" aria-label="${termName(r.t)}は週${hours(r.value)}">${past ? `<span class="band" style="left:${x(past.min)};width:${x(past.max - past.min)}"></span>` : ''}<span class="val ${over.includes(r) ? 'over' : ''}" style="width:${x(r.value)}"></span>${past ? `<span class="max" style="left:${x(past.max)}"></span>` : ''}</div>
+      <div class="say"><b class="num">週${hours(r.value)}</b>　${say(r)}<div class="sub">${r.heavy.map(c => `${courseName(c.id)} ${hours(c.h)}`).join('、')}</div></div>`).join('')}
+      <div class="pad"></div><div class="axis num">${[0, top / 2, top].map(v => `<span style="left:${x(v)}">${v}${v === top ? '時間/週' : ''}</span>`).join('')}</div><div class="pad"></div></div>
+      ${past ? `<p class="key"><span><i></i>これまでの学期の範囲（週${hours(past.min)}〜${hours(past.max)}）</span><span><i class="m"></i>これまでで一番忙しかった学期</span></p>` : ''}`;
+  return section(title, body, `授業の外で勉強する時間の見込み。${basis}`);
+}
+
+function compareView() {
+  const plan = doc.plan;
+  const lock = view.lockCurrent;
+  const terms = planTerms(plan);
+  const customKey = JSON.stringify(view.custom);
+  const presets = [...PLAN_PRESETS, ...(view.useCustom ? [{ id: 'custom', name: '自分の重みで', weights: view.custom, key: customKey }] : [])];
+  const list = presets.map(p => ({ ...p, plan: later(`plan:${p.id}:${p.key ?? ''}:${lock}`, () => buildPlan(world, plan, p.weights, lock)) }));
+  const cells = m => `<td class="r num" data-l="関心との一致">${Math.round(m.interest * 100)}%</td><td class="r num" data-l="一番忙しい学期">${m.peak ? `週${hours(m.peak.hours)}<div class="sub">${termName(m.peak.term)}</div>` : ''}</td><td class="r num" data-l="週の通学日">${terms.map(t => m.days[t] ?? 0).join('・')}日</td>`;
+  const pick = (id, name, note) => `<td><label class="pick"><input type="radio" name="cmp" data-change="compare" value="${id}" ${view.compareId === id || (!view.compareId && id === '') ? 'checked' : ''}><span><b>${name}</b><div class="sub">${note}</div></span></label></td>`;
+  const chosen = list.find(p => p.id === view.compareId);
+  const now = `<tr class="${chosen ? '' : 'on'}">${pick('', '今の計画', planWorks(world, plan) ? '要件を満たす' : '<span class="flag">! 直すところがあります</span>')}${cells(planMetrics(world, plan))}</tr>`;
+  const others = list.map(p => !p.plan ? `<tr>${pick(p.id, p.name, '計算しています…')}<td></td><td></td><td></td></tr>`
+    : `<tr class="${chosen === p ? 'on' : ''}">${pick(p.id, p.name, !p.plan.feasible ? '<span class="flag">! 要件を満たす案がありません</span>' : diffCount(p.plan.diff) ? `今と${diffCount(p.plan.diff)}科目違う` : '今の計画と同じ')}${cells(p.plan.metrics)}</tr>`).join('');
+  return section('重視することを変えて比べる', `<table class="cmp"><thead><tr><th>案</th><th class="r">関心との一致</th><th class="r">一番忙しい学期</th><th class="r">週の通学日</th></tr></thead><tbody>${now}${others}</tbody></table>
+      <p class="sub" style="margin-top:8px">通学日は${terms.map(termName).join('・')}の順です。最適とは限りませんが、どの案も卒業要件と時間割の重なりを確かめています。</p>
+      <p style="margin-top:12px"><label><input type="checkbox" data-change="lock" ${lock ? 'checked' : ''}> 今学期の科目は変えない</label></p>`)
+    + (chosen?.plan ? section(chosen.plan.feasible ? `「${chosen.name}」に変えると` : `「${chosen.name}」は、要件を満たせません`, `${chosen.plan.feasible ? diffHtml(chosen.plan.diff) : `<p>${lock ? '「今学期の科目は変えない」を外すと、見つかることがあります。' : '科目を足すか、学期を延ばす必要があります。'}</p>`}
+        ${chosen.plan.feasible && diffCount(chosen.plan.diff) ? `<div class="acts">${btn('この案に切り替える', 'adoptCompare', chosen.id, 'pri')}</div>` : ''}`) : '')
+    + `<section class="sec"><details ${view.useCustom ? 'open' : ''}><summary>重視する度合いを自分で決める</summary><div class="form" style="margin-top:12px">
+        ${[['interest', '関心のある科目を増やす'], ['balance', '忙しい学期をつくらない'], ['days', '通学日を減らす']].map(([k, label]) => `<label class="field"><span>${label}</span><input type="range" min="0" max="10" value="${view.custom[k]}" id="w-${k}"></label>`).join('')}
+        <div>${btn('この重みで案を作る', 'custom')}</div></div></details></section>`;
+}
+
+function ifView() {
+  const plan = doc.plan;
+  const drops = currentCourses().filter(id => COURSES[id].categoryId !== null).map(id => ({ id, r: later(`drop:${id}`, () => dropScenario(world, plan, id)) }));
+  const order = r => r ? ['impossible', 'delay', 'replan', 'none'].indexOf(r.kind) : 9;
+  drops.sort((a, b) => order(a.r) - order(b.r));
+  const serious = drops.filter(d => d.r && isSerious(d.r)).length;
+  const dropRow = d => `<li><button class="row" data-act="drop" data-arg="${d.id}" ${d.r ? '' : 'disabled'}><span class="t">${courseName(d.id)}<small>${d.r ? dropText(d.r) : '計算しています…'}</small></span>${d.r && isSerious(d.r) ? '<span class="flag bad">! 延びる</span>' : ''}<span class="chev"></span></button></li>`;
+  return section(drops.some(d => !d.r) ? '今学期の科目を落としたら' : serious ? `今学期の${serious}科目は、落とすと卒業が延びます` : '今学期のどの科目を1つ落としても、卒業は延びません', `<ul class="rows">${drops.map(dropRow).join('')}</ul>`, `1科目だけ落とした場合の試算です。押すと、組み替える科目が見られます。${planIssues(world, plan).length ? '今ある重なりは、直したものとして試算しました。' : ''}`)
+    + section('資格課程を足したら', `<ul class="rows">${CERTIFICATIONS.map(c => `<li><button class="row" data-act="cert" data-arg="${c.id}"><span class="t">${c.name}<small>${c.courseIds.length}科目。卒業単位と履修上限には数えません</small></span><span class="chev"></span></button></li>`).join('')}</ul>`)
+    + section('休学や留学をしたら（参考）', `<div class="form"><label class="field"><span>大学に通わない期間</span><select id="away">${awayOptions().map(o => `<option value="${o.terms.join(',')}">${o.label}</option>`).join('')}</select></label><div>${btn('試算する', 'away')}</div></div>`, '学期をずらした場合の試算だけをします。認められるかどうかと、留学先の単位の扱いは、教務学生係に確認してください。');
+}
+function awayOptions() {
+  const [, a, b, ...rest] = planTerms(doc.plan);
+  const next = b ?? rest[0];
+  return [a && { label: `${termName(a)}の半年`, terms: [a] }, a && next && { label: `${termName(a)}から1年`, terms: [a, next] }, next && { label: `${termName(next)}の半年`, terms: [next] }].filter(Boolean);
+}
+
+function scenarioSheet(title, r, note = '', adopt = null) {
+  if (r.kind === 'impossible') return openSheet(title, `<p>条件を満たす計画が見つかりませんでした。教務学生係に相談してください。</p>${note}`);
+  const peak = r.state && planMetrics(world, r.state).peak;
+  openSheet(title, `<p><b>${r.kind === 'delay' ? `卒業は${gradDate(r.before)}から${gradDate(r.graduation)}に延びます。` : `卒業は${gradDate(r.graduation)}のままです。`}</b></p>
+    ${r.kind === 'none' ? '<p>残りの計画だけで、卒業の条件を満たします。</p>' : `<div><h3>計画の変更</h3>${diffHtml(r.diff)}</div>`}
+    ${peak ? `<p class="sub">一番忙しい学期は${termName(peak.term)}で、週${hours(peak.hours)}になります。</p>` : ''}${note}
+    ${adopt ? `<div class="acts">${btn('この計画に切り替える', 'adoptSheet', '', 'pri')}</div>` : ''}`);
+  sheetPlan = adopt;
+}
+
+/* ---------- 時間割 ---------- */
+
+function timetablePage(arg) {
+  const plan = doc.plan;
+  const terms = planTerms(plan);
+  const term = terms.includes(arg) ? arg : plan.currentTerm;
+  const now = term === plan.currentTerm;
+  const issues = planIssues(world, plan).filter(i => i.term === term);
+  const clash = issues.find(i => i.kind === 'conflict');
+  const ids = Object.keys(plan.placements).filter(id => plan.placements[id] === term);
+  const q = now ? `${termName(term)}、このまま登録できる？` : `${termName(term)}は、この時間割で大丈夫？`;
+  let top;
+  if (clash) {
+    const options = conflictOptions(world, plan, clash);
+    const say = o => o.works && o.issuesLeft === 0 ? `卒業の条件は${o.surplus ? `${o.surplus}単位の余裕で` : 'ちょうど'}満たします` : o.works ? `ほかに直すところが${o.issuesLeft}件残ります` : `${o.missingMandatory.length ? '必修が' : '単位が'}足りなくなります`;
+    top = answer({ q, tone: 'bad', title: `${DAYS[clash.day]}曜${clash.period}限で、${clash.courseIds.length}科目が重なっています`, body: now ? `登録の締切は${REGISTRATION_DEADLINE}です。どれを残しますか。` : 'どれを残しますか。' })
+      + `<ul class="rows" style="margin-top:16px">${options.map((o, n) => `<li><div class="row"><span class="t"><b>${courseName(o.keepId)}を残す</b><small>${o.dropped.map(courseName).join('、')}を外します。${say(o)}</small></span>${btn('こちらを残す', 'keep', JSON.stringify([term, clash.day, clash.period, o.keepId]), n === 0 ? 'pri' : '')}</div></li>`).join('')}</ul>`;
+  } else if (issues.length) top = answer({ q, tone: 'bad', title: issues[0].kind === 'cap' ? `履修上限を${issues[0].credits - issues[0].cap}単位超えています` : issueText(issues[0]), body: issues[0].kind === 'cap' ? '科目を外すか、別の学期へ移してください。上限を超える許可を受けている場合は、「データと設定」で入力できます。' : issues.slice(1).map(issueText).join('。') });
+  else if (!ids.length) top = answer({ q, tone: 'info', title: 'この学期の科目は、まだありません', body: '空いているマスを押すと、その時間の科目を選べます。' });
+  else top = answer({ q, tone: 'ok', title: now ? '登録できます' : '重なりも上限超えもありません', body: now ? `登録の締切は${REGISTRATION_DEADLINE}です。登録そのものは、大学のシステムで行ってください。` : '開講時間は年度で変わることがあります。' });
+
+  const at = (day, period) => ids.filter(id => COURSES[id].slots.some(s => s.day === day && s.period === period));
+  const cell = (day, period) => {
+    const list = at(day, period);
+    if (!list.length) return `<button class="cell" data-act="pickSlot" data-arg="${term},${day},${period}" aria-label="${DAYS[day]}曜${period}限に科目を足す">＋</button>`;
+    return `<div class="cell ${list.length > 1 ? 'clash' : ''}">${list.map(id => `<button class="crs" data-act="course" data-arg="${id}">${isMandatory(id) ? '<b>必修</b>' : ''}${courseName(id)}</button>`).join('')}</div>`;
+  };
+  const loose = ids.filter(id => !COURSES[id].slots.length);
+  const lottery = ids.filter(id => COURSES[id].lottery);
+  const dates = now ? upcomingDates(world, plan, DEMO_TODAY.iso) : [];
+  const cap = plan.capOverride[term] ?? MODEL.cap;
+  return top + (terms.length > 1 ? tabs(terms.map(t => [`timetable/${t}`, termName(t)]), `timetable/${term}`) : '')
+    + section(`${termCredits(world, plan, term)}単位、週${termDays(world, plan, term)}日の通学`, `<div class="grid"><span></span>${DAYS.map(d => `<span class="h">${d}</span>`).join('')}${[1, 2, 3, 4, 5].map(p => `<span class="h num">${p}</span>${DAYS.map((_, d) => cell(d, p)).join('')}`).join('')}</div>
+        ${loose.length ? `<p style="margin-top:12px">時間割のない科目：${loose.map(id => `<button class="link" data-act="course" data-arg="${id}">${courseName(id)}${COURSES[id].intensive ? `（${COURSES[id].intensive}）` : ''}</button>`).join('、')}</p>` : ''}`,
+      `履修上限は${cap}単位。空いているマスを押すと、その時間の科目を選べます。`, `<button class="link" data-act="pick" data-arg="${term}">科目を探して足す</button>`)
+    + lottery.map(id => {
+      const backs = lotteryFallbacks(world, plan, id).slice(0, 3);
+      return section(`${names([id])}の抽選に外れたら`, backs.length ? `<ul class="rows">${backs.map((b, n) => `<li><button class="row" data-act="swap" data-arg="${id},${b.courseId}"><span class="t">${courseName(b.courseId)}${n === 0 ? 'に入れ替える' : 'でも代えられます'}<small>${slotText(COURSES[b.courseId])}。${b.verdict === 'meets' || b.verdict === 'complete' ? '卒業の条件は満たします' : b.verdict === 'issues' ? '時間割は、ほかに直すところが残ります' : b.verdict === 'mismatch' ? '公式の単位との不一致は残ります' : '単位が足りなくなります'}</small></span><span class="chev"></span></button></li>`).join('')}</ul>` : '<p>同じ条件で代わりになる科目がありません。早めに教務学生係に相談してください。</p>', COURSES[id].quota ? `定員は${COURSES[id].quota}人です。` : '');
+    }).join('')
+    + (dates.length ? section(`締切と試験が${dates.length}件`, `<ul class="rows">${dates.slice(0, 5).map(d => `<li><div class="row"><span class="k num" style="min-width:8em">${dateText(d.date)}</span><span class="t">${courseName(d.courseId)}<small>${d.title}</small></span></div></li>`).join('')}</ul>${dates.length > 5 ? `<p class="sub" style="margin-top:8px">ほかに${dates.length - 5}件。カレンダーには全部入ります。</p>` : ''}`, '', '<button class="link" data-act="ical">カレンダー用のファイルを保存</button>') : '');
+}
+
+/* ---------- 科目 ---------- */
+
+function courseSheet(id) {
+  const c = COURSES[id];
+  const plan = doc.plan;
+  const term = plan.placements[id];
+  const others = planTerms(plan).filter(t => t !== term && c.halves.includes(t.slice(-1)));
+  const move = t => {
+    const added = newIssuesIfPlaced(world, plan, id, t);
+    return `<li><button class="row" data-act="place" data-arg="${id},${t}"><span class="t">${term ? `${termName(t)}へ移す` : `${termName(t)}に入れる`}${added.length ? `<small>${added.map(issueText).join('。')}</small>` : ''}</span>${added.length ? '<span class="flag">! 問題が増える</span>' : ''}</button></li>`;
+  };
+  openSheet(c.name, `<dl class="kv"><dt>区分</dt><dd>${catName(c.categoryId)}${isMandatory(id) ? '（必修）' : ''}、${c.credits}単位</dd><dt>時間</dt><dd>${slotText(c)}</dd><dt>授業外</dt><dd>週${hours(courseHours(world, plan, id))}の見込み</dd></dl>
+    ${others.length ? `<ul class="rows">${others.map(move).join('')}</ul>` : term ? '<p class="sub">今の計画の範囲では、ほかに開講する学期がありません。</p>' : ''}
+    <div class="acts">${goBtn('科目を詳しく見る', `course/${id}`)}${term ? btn('計画から外す', 'remove', id, 'bad') : ''}</div>`);
+}
+
+function pickSheet(term, slot = null) {
+  const plan = doc.plan;
+  const target = term || planTerms(plan).at(-1);
+  const free = Object.values(COURSES).filter(c => !c.past && c.categoryId !== null && !plan.placements[c.id] && !passedTerm(c.id) && c.halves.includes(target.slice(-1)) && (!slot || c.slots.some(s => s.day === slot.day && s.period === slot.period)));
+  const p = progress(world, plan);
+  const lacking = new Set(p.rows.filter(r => r.short > 0).map(r => r.categoryId));
+  const list = free.map(c => ({ c, added: newIssuesIfPlaced(world, plan, c.id, target) }))
+    .sort((a, b) => a.added.length - b.added.length || lacking.has(b.c.categoryId) - lacking.has(a.c.categoryId) || b.c.interest - a.c.interest);
+  const row = ({ c, added }) => `<li><button class="row" data-act="place" data-arg="${c.id},${target}"><span class="t">${c.name}<small>${catName(c.categoryId)}・${c.credits}単位・${slotText(c)}・関心${Math.round(c.interest * 100)}%${added.length ? `<br>${added.map(issueText).join('。')}` : ''}</small></span>${added.length ? '<span class="flag">!</span>' : lacking.has(c.categoryId) ? '<span class="sub">不足を補う</span>' : ''}</button></li>`;
+  openSheet(slot ? `${termName(target)} ${DAYS[slot.day]}曜${slot.period}限に足す` : `${termName(target)}に足す`, list.length ? `<ul class="rows">${list.map(row).join('')}</ul>` : '<p>この時間に足せる科目は、登録されていません。</p>');
+}
+
+function coursesPage(tab) {
+  const f = view.filter;
+  const past = tab === 'past';
+  const list = Object.values(COURSES).filter(c => c.categoryId !== null && (past ? passedTerm(c.id) : !passedTerm(c.id) && !c.past))
+    .filter(c => (!f.q || c.name.includes(f.q) || teacherOf(c).includes(f.q)) && (!f.cat || c.categoryId === f.cat))
+    .sort((a, b) => past ? passedTerm(b.id).localeCompare(passedTerm(a.id)) : f.sort === 'hours' ? a.hours - b.hours : b.interest - a.interest);
+  const recorded = Object.keys(doc.plan.reflections).length;
+  const small = c => past ? `${termName(passedTerm(c.id))}・${catName(c.categoryId)}・${c.credits}単位` : `${catName(c.categoryId)}・${c.credits}単位・${c.halves.map(x => x === 'a' ? '前期' : '後期').join('と')} ${slotText(c)}・週${hours(courseHours(world, doc.plan, c.id))}`;
+  const right = c => past ? (doc.plan.reflections[c.id] ? `週${hours(doc.plan.reflections[c.id].hours)}` : '<span class="sub">未記録</span>') : doc.plan.placements[c.id] ? `<span class="sub">${termName(doc.plan.placements[c.id])}に計画</span>` : `関心${Math.round(c.interest * 100)}%`;
+  return answer(past
+    ? { q: '受けた授業は、どれくらい大変だった？', tone: 'info', title: `${recorded}科目の時間を記録しています`, body: '科目を開いて実際にかかった時間を記録すると、これからの忙しさの見込みがあなたに合います。' }
+    : { q: 'どの科目を取る？', tone: 'info', title: `これから取れる科目は${list.length}件です`, body: f.sort === 'hours' ? '授業外の時間が短い順に並べています。' : 'ノートから読み取った関心に近い順に並べています。' })
+    + tabs([['courses', 'これから取れる'], ['courses/past', '修得済み']], past ? 'courses/past' : 'courses')
+    + `<div class="filters"><input type="search" id="f-q" data-input="q" value="${h(f.q)}" placeholder="科目名・教員名" aria-label="科目名か教員名で探す">
+      <select data-change="cat" aria-label="区分"><option value="">すべての区分</option>${MODEL.categories.map(c => `<option value="${c.id}" ${f.cat === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+      ${past ? '' : `<select data-change="sort" aria-label="並び順"><option value="interest">関心に近い順</option><option value="hours" ${f.sort === 'hours' ? 'selected' : ''}>時間が短い順</option></select>`}</div>
+      <ul class="rows">${list.map(c => rowLink(`course/${c.id}`, c.name, small(c), right(c))).join('') || '<li><p class="row">当てはまる科目がありません。</p></li>'}</ul>`;
+}
+
+function coursePage(id) {
+  if (!Object.hasOwn(COURSES, id)) return notFound();
+  const c = COURSES[id];
+  const plan = doc.plan;
+  const term = plan.placements[id];
+  const done = passedTerm(id);
+  const isNow = term === plan.currentTerm;
+  const drop = isNow && c.categoryId !== null ? later(`drop:${id}`, () => dropScenario(world, plan, id)) : null;
+  const role = isMandatory(id) ? '必修です' : c.categoryId === null ? '資格課程の科目です。卒業単位には数えません' : `${catName(c.categoryId)}の${c.credits}単位になります`;
+  const top = done
+    ? answer({ q: c.name, tone: 'ok', title: `${termName(done)}に修得しました`, body: `${role}。` })
+    : answer({
+      q: c.name, tone: drop && isSerious(drop) ? 'warn' : 'info',
+      title: term ? `${termName(term)}に取る計画です` : 'まだ計画に入れていません',
+      body: `${role}。${drop ? `落とした場合：${dropText(drop)}。` : isNow && c.categoryId !== null ? '落とした場合を計算しています…' : ''}`,
+      acts: btn(term ? '学期を変える・外す' : '計画に入れる', 'course', id, term ? '' : 'pri'),
+    });
+  const r = plan.reflections[id];
+  const { factor, count } = calibration(world, plan);
+  const reflect = done ? section(r ? `実際は週${hours(r.hours)}でした` : '実際にかかった時間を記録する', `<div class="form"><label class="field"><span>授業の外で勉強した時間（1週間あたり）</span><input type="number" id="r-hours" min="0" max="60" step="0.5" value="${r ? r.hours : ''}"></label>
+      <label class="field"><span>ひとこと（任意）</span><input type="text" id="r-note" value="${h(r?.note)}"></label><div>${btn('記録する', 'reflect', id, 'pri')}</div></div>`, `シラバスからの推定は週${hours(c.hours)}でした。`) : '';
+  if (c.past) return top + reflect;
+  const grade = Object.entries(c.grading ?? {});
+  return top + reflect + section('授業のこと', `<dl class="kv"><dt>時間</dt><dd>${c.halves.map(x => x === 'a' ? '前期' : '後期').join('と')}　${slotText(c)}</dd><dt>担当</dt><dd>${c.teacherId ? `<a href="#teacher/${c.teacherId}">${teacherOf(c)}</a>` : teacherOf(c)}</dd>
+      ${grade.length ? `<dt>評価</dt><dd>${grade.map(([k, v]) => `${k} ${v}%`).join('、')}</dd>` : ''}
+      <dt>授業外</dt><dd>週${hours(courseHours(world, plan, id))}の見込み<div class="sub">${count >= 3 && !r ? `推定の${hours(c.hours)}を、あなたの記録${count}科目に合わせて${factor.toFixed(2)}倍` : 'シラバスからの推定'}</div></dd>
+      ${c.prereqs?.length ? `<dt>先に必要</dt><dd>${c.prereqs.map(x => `${courseName(x)}${passedTerm(x) ? '（修得済み）' : '（まだ）'}`).join('、')}</dd>` : ''}
+      ${c.lottery ? `<dt>抽選</dt><dd>あり${c.quota ? `（定員${c.quota}人）` : ''}</dd>` : ''}</dl>`)
+    + (c.changes ? section(`去年から${c.changes.length}点変わりました`, `<ul class="rows">${c.changes.map(x => `<li><div class="row">${x}</div></li>`).join('')}</ul>`) : '')
+    + (c.dates ? section('締切と試験', `<ul class="rows">${c.dates.map(([d, t]) => `<li><div class="row"><span class="k num" style="min-width:8em">${dateText(d)}</span><span class="t">${t}</span></div></li>`).join('')}</ul>`) : '')
+    + (c.weeks ? section('授業の内容とノート', `<ul class="rows">${c.weeks.map((w, n) => `<li><div class="row"><span class="k num">第${n + 1}回</span><span class="t">${w}</span>${c.notes?.includes(n + 1) ? '<span class="sub">ノートあり</span>' : ''}</div></li>`).join('')}</ul>`) : '');
+}
+
+/* ---------- 教員 ---------- */
+
+function teachersPage(tab) {
+  const forClass = tab === 'class';
+  const list = Object.entries(TEACHERS).sort(([, a], [, b]) => b.similarity - a.similarity);
+  const top = list[0][1];
+  const teaches = id => Object.values(COURSES).filter(c => c.teacherId === id);
+  return answer(forClass
+    ? { q: '授業の進め方は、どの先生が合う？', tone: 'info', title: '評価の付け方で比べられます', body: '研究の業績と授業の良し悪しは別のものなので、ここには研究の情報を出しません。' }
+    : { q: '卒業研究は、どの先生が合う？', tone: 'info', title: `${top.name}先生の研究が、あなたの関心に一番近いです`, body: `${top.matchedFrom}などに出てくる言葉と、研究テーマの近さで並べています。` })
+    + tabs([['teachers', '研究で選ぶ'], ['teachers/class', '授業で選ぶ']], forClass ? 'teachers/class' : 'teachers')
+    + `<ul class="rows" style="margin-top:12px">${list.map(([id, t]) => forClass
+      ? rowLink(`teacher/${id}`, t.name, teaches(id).slice(0, 4).map(c => `${c.name}：${Object.entries(c.grading).map(([k, v]) => `${k}${v}`).join('・')}`).join('<br>'))
+      : rowLink(`teacher/${id}`, `${t.name}　<span class="sub">${t.title}・${t.field}</span>`, `${t.matched.length ? `あなたの関心と重なる言葉：${t.matched.join('、')}` : '関心と重なる言葉は見つかっていません'}${t.identity < 0.7 ? '<br><span class="flag">! 別の人の業績が混ざっているおそれ</span>' : ''}`, `<span class="num">${Math.round(t.similarity * 100)}%</span>`)).join('')}</ul>`;
+}
+
+function teacherPage(id) {
+  if (!Object.hasOwn(TEACHERS, id)) return notFound();
+  const t = TEACHERS[id];
+  const open = t.prepares.filter(x => !passedTerm(x));
+  const missing = open.filter(x => !doc.plan.placements[x]);
+  return answer({
+    q: `${t.name}（${t.title}・${t.field}）`, tone: t.identity < 0.7 ? 'warn' : 'info',
+    title: t.identity < 0.7 ? '同姓同名の別の人と混ざっているかもしれません' : missing.length ? `授業で会える科目が、あと${missing.length}つ計画に入っていません` : '授業で会える科目は、すべて計画に入っています',
+    body: t.identity < 0.7 ? `${t.identifiedBy}で本人とみなしています。大学の教員紹介で確かめてください。` : '研究室を選ぶ前に授業を受けておくと、研究の内容と先生の教え方が分かります。',
+    acts: missing.length ? btn('計画に入れるとどうなるか見る', 'reach', id, t.identity < 0.7 ? '' : 'pri') : '',
+  })
+    + section('授業で会える科目', `<ul class="rows">${open.map(x => rowLink(`course/${x}`, courseName(x), slotText(COURSES[x]), doc.plan.placements[x] ? `${termName(doc.plan.placements[x])}に計画` : '<span class="sub">計画にない</span>')).join('')}</ul>`)
+    + section('研究', `<p>${t.summary}</p><dl class="kv" style="margin-top:12px"><dt>キーワード</dt><dd>${t.keywords.map(k => t.matched.includes(k) ? `<b>${k}</b>` : k).join('、')}${t.matched.length ? `<div class="sub">太字は、${t.matchedFrom}と重なる言葉</div>` : ''}</dd>
+      <dt>科研費</dt><dd>${t.grant ?? '見つかっていません'}</dd><dt>過去の卒論</dt><dd>${t.theses.join('<br>') || '公開されていません'}</dd><dt>本人の確認</dt><dd>${t.identifiedBy}<span class="sub">（確からしさ ${t.identity.toFixed(2)}）</span></dd></dl>`);
+}
+
+/* ---------- 教務に確認 ---------- */
+
+const greeting = `${MODEL.faculty}${MODEL.dept}、${MODEL.entryYear}年度入学の者です。履修計画について、学生便覧の記載を確認させてください。`;
+function questionsPage() {
+  const qs = openQuestions(world, doc.plan, RULES, doc.asked);
+  const open = qs.filter(q => !q.asked);
+  const urgent = open.filter(q => q.matters);
+  const why = q => q.asked ? '質問済み。回答を待っています' : !q.matters ? '答えがどちらでも、今の計画は変わりません' : q.ruleId === 'R-047' ? `含まない場合、${termName(q.start)}の卒業研究の前に${q.credits}単位しかなく、始められません` : '答えによって、計画を直す必要があります';
+  const text = `${greeting}\n\n${open.map((q, n) => `${n + 1}. ${RULES[q.ruleId].question}（${RULES[q.ruleId].page}ページ）`).join('\n\n')}\n\nよろしくお願いいたします。`;
+  return answer(!open.length ? { q: '教務に確認することは？', tone: 'ok', title: '質問はすべて送りました', body: '回答が来たら、ルールを開いて「誤りを報告する」から反映を依頼できます。' }
+    : urgent.length ? { q: '教務に確認することは？', tone: 'warn', title: `答えで計画が変わる質問が${urgent.length}件あります`, body: `${RULES[urgent[0].ruleId].title}。${why(urgent[0])}。` }
+      : { q: '教務に確認することは？', tone: 'info', title: `急がない質問が${open.length}件あります`, body: '答えがどちらでも、今の計画は変わりません。' })
+    + section('便覧だけでは決められないこと', `<ul class="rows">${qs.map(q => `<li><button class="row" data-act="rule" data-arg="${q.ruleId}"><span class="t">${RULES[q.ruleId].title}<small>${why(q)}</small></span>${q.matters && !q.asked ? '<span class="flag">! 先に確認</span>' : ''}<span class="chev"></span></button></li>`).join('')}</ul>`)
+    + (open.length ? section('質問の文面', `<textarea id="ask" aria-label="質問の文面">${h(text)}</textarea><div class="acts">${btn('文面をコピー', 'copy', 'ask', 'pri')}${btn('質問済みにする', 'asked')}</div>`, '教務学生係の窓口やメールで、そのまま使えます。') : '')
+    + section('アプリでは判断しないこと', `<p>${EXCEPTIONS.join('、')}は、個別の事情で答えが変わります。教務学生係に相談し、決まった内容を<a href="#settings/manual">手入力</a>してください。</p>`);
+}
+
+/* ---------- データと設定 ---------- */
+
+function settingsPage(focus) {
+  const plan = doc.plan;
+  const o = plan.official;
+  const v = VERIFICATION[doc.verification];
+  const caps = planTerms(plan);
+  return answer({ q: 'データは、どこにある？', tone: 'info', title: 'あなたの成績と計画は、このブラウザの中だけにあります', body: '外には送りません。ブラウザのデータを消すと一緒に消えるので、ときどき書き出しておいてください。', acts: btn('ファイルに書き出す', 'export', '', 'pri') + '<label class="btn">ファイルから戻す<input type="file" class="vh" data-change="import" accept="application/json,.json"></label>' })
+    + `<div id="official">${section('公式の単位', `<div class="form" style="max-width:none"><div class="nums">${MODEL.categories.map(c => `<label class="field"><span>${c.name}</span><input type="number" min="0" max="200" step="1" id="o-${c.id}" value="${o?.credits[c.id] ?? ''}"></label>`).join('')}</div><div>${btn('照らし合わせる', 'official')}</div></div>`, `大学の「単位修得状況」にある、${termName(o?.asOf ?? '2026a')}までの区分別の単位を入れます。アプリの計算と違えば、卒業の判定を止めて知らせます。`)}</div>`
+    + `<div id="manual">${section('手で入れる単位', `${plan.manual.length ? `<ul class="rows">${plan.manual.map(m => `<li><div class="row"><span class="t">${h(m.name)}<small>${catName(m.categoryId)}に${m.credits}単位。${h(m.basis)}</small></span>${btn('削除', 'delManual', m.id)}</div></li>`).join('')}</ul>` : ''}
+        <details style="margin-top:12px"><summary>追加する</summary><div class="form" style="margin-top:12px"><label class="field"><span>科目名</span><input type="text" id="m-name"></label><label class="field"><span>単位</span><input type="number" id="m-credits" min="0.5" max="60" step="0.5"></label>
+        <label class="field"><span>数える区分</span><select id="m-cat">${MODEL.categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}</select></label><label class="field"><span>教務に確認した内容</span><input type="text" id="m-basis"></label><div>${btn('追加する', 'addManual')}</div></div></details>`, '他学部や留学先など、教務学生係に認められた単位です。公式の単位にまだ入っていないものだけを入れてください。')}</div>`
+    + section('履修上限を超える許可', `<div class="form"><label class="field"><span>学期</span><select id="c-term">${caps.map(t => `<option value="${t}">${termName(t)}（今は${plan.capOverride[t] ?? MODEL.cap}単位）</option>`).join('')}</select></label><label class="field"><span>認められた上限（単位）</span><input type="number" id="c-cap" min="${MODEL.cap}" max="60"></label><div>${btn('反映する', 'cap')}</div></div>`, '許可を受けた場合だけ入れてください。')
+    + section('使っている便覧', `<dl class="kv"><dt>学科・年度</dt><dd>${MODEL.faculty}${MODEL.dept}・${MODEL.entryYear}年度入学</dd><dt>もとの資料</dt><dd>${MODEL.handbook}</dd><dt>照合</dt><dd>${v.name}<div class="sub">${v.note}</div></dd></dl>
+        <p class="sub" style="margin-top:12px">ほかの学科・年度はまだ使えません。<a href="#feedback/handbook">便覧を提供する</a>と、対応の順番待ちに入ります。</p>`)
+    + section('試作版の切り替え', `<div class="form"><label class="field"><span>公式の単位</span><select data-change="demoOfficial"><option value="">選ぶと切り替わります</option><option value="match">アプリの計算と合う例</option><option value="differ">合わない例</option></select></label>
+        <label class="field"><span>便覧の照合</span><select data-change="demoVerify">${Object.entries(VERIFICATION).map(([k, x]) => `<option value="${k}" ${Number(k) === doc.verification ? 'selected' : ''}>${x.name}</option>`).join('')}</select></label><div>${btn('最初の状態に戻す', 'reset', '', 'bad')}</div></div>`)
+    + (focus ? `<span id="jump" data-to="${h(focus)}"></span>` : '');
+}
+
+function feedbackPage(arg) {
+  const rule = Object.hasOwn(RULES, arg ?? '') ? RULES[arg] : null;
+  const body = rule
+    ? `種類：便覧の読み取りの誤り\n学科・年度：${MODEL.dept}・${MODEL.entryYear}年度\nルール：${arg} ${rule.title}（p.${rule.page}）\n今の値：${rule.value}\n正しいと思う値：\n根拠（ページの写真を添付）：`
+    : arg === 'handbook' ? '種類：便覧の提供\n学部・学科：\n入学年度：\nファイル：（添付）' : '種類：不具合・要望\n画面：\n内容：';
+  return answer({ q: '報告する', tone: 'info', title: rule ? '根拠のページがあると、すぐ直せます' : '気づいたことを教えてください', body: '試作版では送信できません。文面をコピーして使ってください。' })
+    + section('報告の文面', `<textarea id="fb" aria-label="報告の文面">${h(body)}</textarea><div class="acts">${btn('文面をコピー', 'copy', 'fb', 'pri')}</div>`);
+}
+
+const morePage = () => `<header class="answer"><h1>その他</h1></header><ul class="rows">${SUB_NAV.map(([to, label]) => rowLink(to, label, '', to === 'questions' ? questionCount() : '')).join('')}</ul>`;
+const notFound = () => answer({ q: 'ページ', tone: 'warn', title: '見つかりませんでした', acts: goBtn('ホームへ', 'home', 'pri') });
+
+/* ---------- 骨組み ---------- */
+
+const MAIN_NAV = [['home', 'ホーム'], ['progress', '卒業進捗'], ['plan', '履修計画'], ['timetable', '時間割']];
+const SUB_NAV = [['courses', '科目'], ['teachers', '教員'], ['questions', '教務に確認'], ['settings', 'データと設定'], ['feedback', '報告する']];
+const SECTION_OF = { course: 'courses', teacher: 'teachers' };
+const PAGES = {
+  home: homePage, progress: progressPage, plan: planPage, timetable: timetablePage, courses: coursesPage, course: coursePage,
+  teachers: teachersPage, teacher: teacherPage, questions: questionsPage, settings: settingsPage, feedback: feedbackPage, more: morePage,
+};
+const route = () => { const [page, arg] = location.hash.slice(1).split('/'); return { page: Object.hasOwn(PAGES, page) ? page : 'home', arg }; };
+const questionCount = () => openQuestions(world, doc.plan, RULES, doc.asked).filter(q => !q.asked).length || '';
+
+function renderNav() {
+  const at = SECTION_OF[route().page] ?? route().page;
+  const a = assess(world, doc.plan);
+  const alert = { progress: ['mismatch', 'short'].includes(a.verdict), timetable: a.issues.some(i => ['conflict', 'cap'].includes(i.kind)), plan: a.issues.some(i => !['conflict', 'cap'].includes(i.kind)) };
+  const link = ([to, label], extra) => `<a href="#${to}" class="${at === to ? 'on' : ''}" ${at === to ? 'aria-current="page"' : ''}>${extra}${label}${alert[to] ? '<span class="dot"><span class="vh">直すところがあります</span></span>' : to === 'questions' ? `<span class="cnt">${questionCount()}</span>` : ''}</a>`;
+  document.getElementById('side').innerHTML = `<p class="name">履修計画支援</p><p class="who">${MODEL.dept}・${MODEL.entryYear}年度入学<br>${termGrade(doc.plan.currentTerm)}</p>${MAIN_NAV.map(n => link(n, icon(n[0]))).join('')}<hr>${SUB_NAV.map(n => link(n, '')).join('')}`;
+  const inMore = !MAIN_NAV.some(([to]) => to === at);
+  document.getElementById('bottom').innerHTML = MAIN_NAV.map(n => link(n, icon(n[0]))).join('') + `<a href="#more" class="${inMore ? 'on' : ''}">${icon('more')}その他</a>`;
+}
+
+function renderPage() {
+  const { page, arg } = route();
+  const el = document.getElementById('page');
+  const focused = el.contains(document.activeElement) ? document.activeElement : null;
+  const keep = focused && (focused.id ? `#${focused.id}` : focused.dataset.act ? `[data-act="${focused.dataset.act}"][data-arg="${CSS.escape(focused.dataset.arg ?? '')}"]` : focused.dataset.change && focused.type !== 'radio' ? `[data-change="${focused.dataset.change}"]` : focused.type === 'radio' ? `input[value="${focused.value}"]` : null);
+  const caret = focused?.type === 'search' ? focused.selectionStart : null;
+  const typed = Object.fromEntries([...el.querySelectorAll('input[id],textarea[id],select[id]')].filter(x => x.dataset.touched).map(x => [x.id, x.value]));
+  const openDetails = [...el.querySelectorAll('details')].map(d => d.open);
+  const samePage = el.dataset.route === location.hash;
+  pageIsWaiting = false;
+  el.innerHTML = PAGES[page](arg);
+  el.dataset.route = location.hash;
+  if (!samePage) return;
+  el.querySelectorAll('details').forEach((d, i) => { d.open ||= openDetails[i]; });
+  for (const [id, value] of Object.entries(typed)) { const x = document.getElementById(id); if (x) { x.value = value; x.dataset.touched = '1'; } }
+  const back = keep && el.querySelector(keep);
+  back?.focus({ preventScroll: true });
+  if (back && caret !== null) back.setSelectionRange(caret, caret);
+}
+function render() {
+  document.getElementById('page').querySelectorAll('[data-touched]').forEach(x => delete x.dataset.touched);
+  renderPage();
+  renderNav();
+}
+
+const sheet = document.getElementById('sheet');
+let sheetPlan = null;
+function openSheet(title, body) {
+  sheetPlan = null;
+  sheet.innerHTML = `<div class="sheet"><header><h2>${title}</h2><button class="x" data-act="close" aria-label="閉じる">×</button></header>${body}</div>`;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+function closeSheet() { if (sheet.open) sheet.close(); }
+
+let toastTimer = 0;
+function toast(message, undo = false) {
+  const el = document.getElementById('toast');
+  el.innerHTML = `<span>${h(message)}</span>${undo ? '<button data-act="undo">元に戻す</button>' : ''}`;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), undo ? 8000 : 3500);
+}
+
+const num = id => { const raw = document.getElementById(id).value.trim(); return raw === '' ? NaN : Number(raw); };
+const text = id => document.getElementById(id).value.trim();
+
+function download(name, type, body) {
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function icalText() {
+  const events = upcomingDates(world, doc.plan, DEMO_TODAY.iso).map(d => {
+    const day = d.date.replaceAll('-', '');
+    const end = new Date(`${d.date}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() + 1);
+    return ['BEGIN:VEVENT', `UID:${d.courseId}-${day}@risyu-plan`, `DTSTAMP:${DEMO_TODAY.iso.replaceAll('-', '')}T000000Z`, `DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${end.toISOString().slice(0, 10).replaceAll('-', '')}`, `SUMMARY:${courseName(d.courseId)} ${d.title}`, 'END:VEVENT'].join('\r\n');
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//risyu-plan//JP', ...events, 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/* ---------- 操作 ---------- */
+
+const ACTIONS = {
+  close: closeSheet,
+  undo() { if (!undoDoc) return; doc = undoDoc; undoDoc = null; save(); render(); toast('元に戻しました'); },
+  category: categorySheet,
+  rule: ruleSheet,
+  course: courseSheet,
+  pick: term => pickSheet(term),
+  pickSlot(arg) { const [term, day, period] = arg.split(','); pickSheet(term, { day: Number(day), period: Number(period) }); },
+  place(arg) { const [id, term] = arg.split(','); const next = placeCourse(doc.plan, id, term); commitPlan(next, `「${courseName(id)}」を${termName(term)}に入れました。${effect(next)}`); },
+  remove(id) { const next = removeCourse(doc.plan, id); commitPlan(next, `「${courseName(id)}」を外しました。${effect(next)}`); },
+  keep(arg) {
+    const [term, day, period, keepId] = JSON.parse(arg);
+    const issue = planIssues(world, doc.plan).find(i => i.kind === 'conflict' && i.term === term && i.day === day && i.period === period);
+    const option = issue && conflictOptions(world, doc.plan, issue).find(o => o.keepId === keepId);
+    if (option) commitPlan(option.state, `${names(option.dropped)}を外しました。${effect(option.state)}`);
+  },
+  swap(arg) {
+    const [from, to] = arg.split(',');
+    const next = placeCourse(removeCourse(doc.plan, from), to, doc.plan.placements[from]);
+    commitPlan(next, `「${courseName(from)}」を「${courseName(to)}」に入れ替えました。${effect(next)}`);
+  },
+  adoptCompare(id) {
+    const preset = PLAN_PRESETS.find(p => p.id === id) ?? { name: '自分の重みで', weights: view.custom };
+    const made = buildPlan(world, doc.plan, preset.weights, view.lockCurrent);
+    view.compareId = null;
+    commitPlan(made.state, `「${preset.name}」の案に切り替えました。${effect(made.state)}`);
+  },
+  adoptSheet() { if (sheetPlan) commitPlan(sheetPlan, `計画を切り替えました。${effect(sheetPlan)}`); },
+  custom() { view.custom = { interest: num('w-interest'), balance: num('w-balance'), days: num('w-days') }; view.useCustom = true; view.compareId = 'custom'; render(); },
+  drop(id) { scenarioSheet(`「${courseName(id)}」を落としたら`, dropScenario(world, doc.plan, id)); },
+  cert(id) { const c = CERTIFICATIONS.find(x => x.id === id); const r = certScenario(world, doc.plan, c.courseIds); scenarioSheet(`${c.name}を足したら`, r, '', r.state); },
+  away() {
+    const r = awayScenario(world, doc.plan, document.getElementById('away').value.split(','), EQUIVALENTS);
+    const renamed = (r.renamed ?? []).map(id => `「${courseName(id)}」は「${EQUIVALENTS[id].name}」に読み替わります（便覧 p.${EQUIVALENTS[id].page}）。`).join('');
+    scenarioSheet('通わない学期があると（参考）', r, `${renamed ? `<p>${renamed}</p>` : ''}<p>卒業できるかどうかの判定ではありません。制度と単位の扱いは、教務学生係に確認してください。</p>`);
+  },
+  reach(id) { const r = includeCourses(world, doc.plan, TEACHERS[id].prepares); if (r.kind === 'impossible') openSheet(`${TEACHERS[id].name}先生の授業を入れると`, '<p>卒業の条件や時間割と両立する計画が見つかりませんでした。1科目ずつ、科目の画面から試してください。</p>'); else scenarioSheet(`${TEACHERS[id].name}先生の授業を入れると`, { ...r, graduation: graduationTerm(world, r.state) }, '', r.state); },
+  askMismatch(id) {
+    openSheet('教務への質問文', `<textarea id="ask-one" aria-label="質問の文面">${h(`${MODEL.faculty}${MODEL.dept}、${MODEL.entryYear}年度入学の者です。「${courseName(id)}」の単位は、卒業要件のどの区分に算入されますか。単位修得状況と、便覧の授業科目配当表の読み取りが一致しないため、確認させてください。`)}</textarea><div class="acts">${btn('文面をコピー', 'copy', 'ask-one', 'pri')}</div>`);
+  },
+  async copy(id) {
+    const field = document.getElementById(id);
+    try { await navigator.clipboard.writeText(field.value); toast('コピーしました'); } catch { field.select(); toast('コピーできませんでした。選択した文面を、手でコピーしてください'); }
+  },
+  asked() { const ids = openQuestions(world, doc.plan, RULES, doc.asked).map(q => q.ruleId); commit({ asked: Object.fromEntries(ids.map(i => [i, true])) }, '質問済みにしました'); },
+  reflect(id) {
+    const value = num('r-hours');
+    if (!(value >= 0 && value <= 60)) return toast('時間は、0から60の数字で入れてください');
+    const next = { ...doc.plan, reflections: { ...doc.plan.reflections, [id]: { hours: value, note: text('r-note') } } };
+    const { factor, count } = calibration(world, next);
+    commitPlan(next, count >= 3 ? `記録しました。これからの見込みは、推定の${factor.toFixed(2)}倍で計算します` : `記録しました。あと${3 - count}科目で、見込みの補正が始まります`);
+  },
+  official() {
+    const credits = Object.fromEntries(MODEL.categories.map(c => [c.id, num(`o-${c.id}`)]));
+    if (!Object.values(credits).every(v => v >= 0 && v <= 200)) return toast('すべての区分に、単位数を入れてください');
+    const next = { ...doc.plan, official: { asOf: doc.plan.official?.asOf ?? '2026a', credits } };
+    const n = assess(world, next).mismatches.length;
+    commitPlan(next, n ? `${n}つの区分で、アプリの計算と合いません` : 'アプリの計算と、すべて一致しました');
+  },
+  addManual() {
+    const credits = num('m-credits');
+    if (!text('m-name') || !(credits > 0 && credits <= 60)) return toast('科目名と単位数を入れてください');
+    if (!text('m-basis')) return toast('教務に確認した内容を入れてください');
+    const n = 1 + Math.max(0, ...doc.plan.manual.map(m => Number(m.id.slice(1)) || 0));
+    const next = { ...doc.plan, manual: [...doc.plan.manual, { id: `m${n}`, name: text('m-name'), credits, categoryId: document.getElementById('m-cat').value, basis: text('m-basis') }] };
+    commitPlan(next, `追加しました。${effect(next)}`);
+  },
+  delManual(id) { const next = { ...doc.plan, manual: doc.plan.manual.filter(m => m.id !== id) }; commitPlan(next, `削除しました。${effect(next)}`); },
+  cap() {
+    const value = num('c-cap');
+    if (!(value >= MODEL.cap && value <= 60)) return toast(`${MODEL.cap}から60の数字で入れてください`);
+    const term = document.getElementById('c-term').value;
+    commitPlan({ ...doc.plan, capOverride: { ...doc.plan.capOverride, [term]: value } }, `${termName(term)}の上限を${value}単位にしました`);
+  },
+  export() { download('履修計画.json', 'application/json', JSON.stringify(doc, null, 2)); toast('書き出しました'); },
+  ical() { download('締切と試験.ics', 'text/calendar', icalText()); toast('カレンダー用のファイルを保存しました'); },
+  reset() { view.compareId = null; commit(freshDoc(), '最初の状態に戻しました'); },
+};
+
+const CHANGES = {
+  compare(el) { view.compareId = el.value || null; render(); },
+  lock(el) { view.lockCurrent = el.checked; render(); },
+  cat(el) { view.filter.cat = el.value; render(); },
+  sort(el) { view.filter.sort = el.value; render(); },
+  demoOfficial(el) {
+    if (!el.value) return;
+    const credits = el.value === 'differ' ? OFFICIAL_MISMATCHING : DEMO_STATE.official.credits;
+    commitPlan({ ...doc.plan, official: { asOf: '2026a', credits: { ...credits } } }, '公式の単位を切り替えました');
+  },
+  demoVerify(el) { commit({ verification: Number(el.value) }, `便覧の照合を「${VERIFICATION[el.value].name}」にしました`); },
+  async import(el) {
+    let data;
+    try { data = JSON.parse(await el.files[0].text()); } catch { return toast('読み込めませんでした。書き出したファイルを選んでください'); }
+    const problem = checkDoc(data);
+    if (problem) return toast(`読み込めませんでした。${problem}`);
+    commit(data, '読み込みました');
+  },
+};
+
+document.addEventListener('click', e => {
+  if (e.target === sheet) return closeSheet();
+  const el = e.target.closest('[data-act]');
+  if (el) ACTIONS[el.dataset.act](el.dataset.arg);
+  else if (e.target.closest('#sheet a')) closeSheet();
+});
+document.addEventListener('change', e => { const el = e.target.closest('[data-change]'); if (el) CHANGES[el.dataset.change](el); });
+document.addEventListener('input', e => {
+  e.target.dataset.touched = '1';
+  if (e.target.dataset.input !== 'q' || e.isComposing) return;
+  view.filter.q = e.target.value.trim();
+  renderPage();
+});
+document.addEventListener('compositionend', e => { if (e.target.dataset.input === 'q') { view.filter.q = e.target.value.trim(); renderPage(); } });
+window.addEventListener('hashchange', () => {
+  closeSheet();
+  render();
+  const jump = document.getElementById('jump')?.dataset.to;
+  const target = jump && document.getElementById(jump);
+  if (target) target.scrollIntoView(); else window.scrollTo(0, 0);
+});
+render();
+
+})();
+</script>
+</body>
+</html>
