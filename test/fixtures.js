@@ -71,11 +71,14 @@ export function smallProblem(seed, courseMax = 7) {
     mandatory,
     thesis,
   });
+  // 乱数は使わず、種で振り分ける（他の問題の中身を変えないため）。
+  if (seed % 3 === 0) w.model.thesis.categoryIds = ['x'];
+  const manual = seed % 4 === 0 ? [{ id: 'm', name: 'm', credits: 2, categoryId: 'x', posted: seed % 8 === 0 }] : [];
   const placements = {};
   for (const c of courses) if (rnd() < 0.3) placements[c.id] = terms[int(3)];
   const pick = () => (rnd() < 0.5 ? 0 : 1);
   const weights = { interest: pick(), balance: pick(), days: pick(), stay: [0, 0, 0.5, 100][int(4)] };
-  return { world: w, state: state({ placements }), options: { terms, weights } };
+  return { world: w, state: state({ placements, manual }), options: { terms, weights } };
 }
 
 /** 約40科目・6学期の大きな問題。時間の計測に使う。 */

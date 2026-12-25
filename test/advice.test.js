@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  awayScenario, certScenario, conflictOptions, creditsBefore, dropScenario, includeCourses, newIssuesIfPlaced,
-  openQuestions, planWorks, removeCourse, todoList, upcomingDates,
+  applyAnswers, awayScenario, buildPlan, certScenario, conflictOptions, dropScenario, includeCourses, lotteryAtRisk, mismatchCause,
+  newIssuesIfPlaced, openQuestions, pendingThreat, placeCourse, PLAN_PRESETS, planWorks, removeCourse, repairPlan, todoList, upcomingDates,
 } from '../src/advice.js';
-import { planIssues } from '../src/engine.js';
+import { creditsBeforeTerm, planIssues, reconcile } from '../src/engine.js';
 import { CERTIFICATIONS, COURSES, DEMO_STATE, EQUIVALENTS, MODEL, OFFICIAL_MISMATCHING, RULES } from '../src/data.js';
 
-const world = { model: MODEL, courses: COURSES };
+const world = { model: MODEL, courses: COURSES, equivalents: EQUIVALENTS };
 const clean = removeCourse(DEMO_STATE, 'eco');
 
 test('最初の計画は木曜2限の重なりだけが問題で、片方を外せば成立する', () => {
@@ -63,7 +63,7 @@ test('資格課程を足した計画には、その科目が全部入り、卒�
 });
 
 test('通わない学期には科目を置かず、読み替えになる科目を知らせる', () => {
-  const r = awayScenario(world, clean, ['2027a', '2027b'], EQUIVALENTS);
+  const r = awayScenario(world, clean, ['2027a', '2027b']);
   assert.ok(Object.values(r.state.placements).every(t => t !== '2027a' && t !== '2027b'));
   assert.equal(r.graduation, '2028b');
   assert.deepEqual(r.renamed.sort(), ['thesis1', 'thesis2']);
@@ -83,22 +83,90 @@ test('教員の授業を足すとき、もう計画にあれば何もしない',
 });
 
 test('卒業研究の前の単位。教養と外国語を除くと条件に届かない', () => {
-  assert.equal(creditsBefore(world, clean, '2027a'), 87 + 2 + 17);
+  assert.equal(creditsBeforeTerm(world, clean, '2027a'), 87 + 2 + 17);
   const [q] = openQuestions(world, clean, RULES, {});
-  assert.deepEqual([q.ruleId, q.matters, q.credits], ['R-047', true, 77]);
+  assert.deepEqual([q.ruleId, q.threatens, q.credits], ['R-047', true, 77]);
 });
 
-test('答えで計画が変わらない質問と、質問済みの項目は後ろに回す', () => {
-  const list = openQuestions(world, clean, RULES, { 'R-047': true });
-  assert.deepEqual(list.map(q => [q.ruleId, q.matters, q.asked]), [['R-052', false, false], ['R-058', false, false], ['R-047', true, true]]);
+test('回答待ちの質問も、卒業の判定を保留にし続ける。回答が来たら保留が消える', () => {
+  assert.equal(pendingThreat(world, clean, RULES, {}).ruleId, 'R-047');
+  assert.equal(pendingThreat(world, clean, RULES, { 'R-047': 'waiting' }).ruleId, 'R-047');
+  assert.equal(pendingThreat(world, clean, RULES, { 'R-047': 'same' }), null);
 });
 
-test('やることは、公式との不一致、今学期の重なり、教務への確認の順に並ぶ', () => {
-  const kinds = state => todoList(world, state, RULES, {}).map(t => t.kind);
+test('「教養と外国語は含まない」という回答は計算に反映され、直した計画は条件を満たす', () => {
+  const strict = applyAnswers(world, { 'R-047': 'other' });
+  assert.deepEqual(planIssues(strict, clean).map(i => [i.kind, i.term, i.credits]), [['thesis', '2027a', 77]]);
+  const r = repairPlan(strict, clean);
+  assert.equal(r.kind, 'reach');
+  assert.equal(planWorks(strict, r.state), true);
+  assert.ok(creditsBeforeTerm(strict, r.state, r.state.placements.thesis1) >= 100);
+});
+
+test('集中講義が上限に入らないという回答で、上限超えが消える', () => {
+  const over = { ...clean, placements: { ...clean.placements, weather: '2026b', ip: '2026b', genome: '2026b', signal: '2026b' } };
+  assert.ok(planIssues(world, over).some(i => i.kind === 'cap'));
+  assert.ok(!planIssues(applyAnswers(world, { 'R-052': 'other' }), over).some(i => i.kind === 'cap'));
+  assert.equal(openQuestions(world, over, RULES, {}).find(q => q.ruleId === 'R-052').helps, true);
+  assert.equal(openQuestions(world, clean, RULES, {}).find(q => q.ruleId === 'R-052').helps, false);
+});
+
+test('卒業できない計画には、比べる卒業時期を示さない', () => {
+  const none = { ...clean, placements: {} };
+  assert.equal(certScenario(world, none, CERTIFICATIONS[0].courseIds).before, null);
+  const noThesis = ['thesis1', 'thesis2'].reduce(removeCourse, clean);
+  assert.equal(dropScenario(world, noThesis, 'gen').kind, 'unknown');
+  const r = repairPlan(world, none);
+  assert.deepEqual([r.kind, planWorks(world, r.state)], ['reach', true]);
+});
+
+test('資格課程を計画に入れたあとは、どの試算も黙って外さない', () => {
+  for (const cert of CERTIFICATIONS) {
+    const state = certScenario(world, clean, cert.courseIds).state;
+    const all = plan => cert.courseIds.every(id => plan.placements[id]);
+    const dropped = dropScenario(world, state, 'phil');
+    assert.ok(dropped.kind === 'none' || dropped.kind === 'impossible' || all(dropped.state), cert.name);
+    for (const p of PLAN_PRESETS) { const made = buildPlan(world, state, p.weights, false); assert.ok(!made.feasible || all(made), `${cert.name} ${p.name}`); }
+  }
+});
+
+test('2028年度以降に置いた卒業研究は、どの試算でも読み替えを知らせる', () => {
+  assert.deepEqual(dropScenario(world, clean, 'gen').renamed.sort(), ['thesis1', 'thesis2']);
+  assert.deepEqual(dropScenario(world, clean, 'mola').renamed, []);
+});
+
+test('演習は2つ取っても1つ分しか数えず、片方を外せば抽選の心配もない', () => {
+  const both = placeCourse(clean, 'semcell', '2026b');
+  assert.equal(planWorks(world, removeCourse(both, 'phil')), false);
+  assert.equal(lotteryAtRisk(world, both, 'semmol'), false);
+  const noOther = { ...world, courses: { ...COURSES, semcell: { ...COURSES.semcell, halves: ['a'] } } };
+  assert.equal(lotteryAtRisk(noOther, clean, 'semmol'), true);
+});
+
+test('公式との差は、ちょうど説明できるときだけ原因を示す', () => {
+  const withOfficial = change => ({ ...clean, official: { asOf: '2026a', credits: { ...clean.official.credits, ...change } } });
+  const one = mismatchCause(world, withOfficial({ sel: 10, free: 8 }), 'sel');
+  assert.ok(one.courses.some(c => c.courseId === 'bioeth' && c.to === 'free'));
+  assert.equal(mismatchCause(world, withOfficial({ sel: 8, free: 10 }), 'sel').kind, 'unknown');
+  assert.equal(mismatchCause(world, clean, 'sel').kind, 'none');
+});
+
+test('手入力の単位が公式に入ったら、その扱いにして食い違いを解ける', () => {
+  const posted = { ...clean, official: { asOf: '2026a', credits: { ...clean.official.credits, free: 8 } } };
+  const cause = mismatchCause(world, posted, 'free');
+  assert.deepEqual([cause.kind, cause.manual.id], ['manual', 'm1']);
+  const fixed = { ...posted, manual: posted.manual.map(m => ({ ...m, posted: true })) };
+  assert.deepEqual(reconcile(world, fixed), []);
+  assert.equal(planWorks(world, fixed), true);
+});
+
+test('やることは、公式との不一致、今学期の重なり、教務への確認、回答待ちの順に並ぶ', () => {
+  const kinds = (state, answers = {}) => todoList(world, state, RULES, answers).map(t => t.kind);
   assert.deepEqual(kinds({ ...DEMO_STATE, official: { asOf: '2026a', credits: OFFICIAL_MISMATCHING } }), ['mismatch', 'issue', 'question', 'questions']);
   assert.deepEqual(kinds(clean), ['question', 'questions']);
-  const asked = Object.fromEntries(Object.keys(RULES).map(id => [id, true]));
-  assert.deepEqual(todoList(world, clean, RULES, asked), []);
+  const all = value => Object.fromEntries(Object.keys(RULES).filter(id => RULES[id].question).map(id => [id, value]));
+  assert.deepEqual(kinds(clean, all('waiting')), ['waiting']);
+  assert.deepEqual(kinds(clean, all('same')), []);
 });
 
 test('締切は今学期の科目だけを、日付の順に、今日以降だけ出す', () => {

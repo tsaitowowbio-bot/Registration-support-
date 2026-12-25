@@ -141,8 +141,9 @@ textarea{min-height:150px;line-height:1.7}
 .form{display:grid;gap:14px;max-width:520px}
 .nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
 .filters{display:grid;grid-template-columns:2fr 1.3fr 1.3fr;gap:10px;margin:10px 0}
-.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:.18s;background:#1d2330;color:#fff;border-radius:10px;padding:10px 16px;display:flex;gap:16px;align-items:center;max-width:calc(100vw - 24px);width:max-content;font-size:14px}
-.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);opacity:0;visibility:hidden;transition:.18s;background:#1d2330;color:#fff;border-radius:10px;padding:10px 16px;display:flex;gap:16px;align-items:center;max-width:calc(100vw - 24px);width:max-content;font-size:14px}
+.toast.on{opacity:1;visibility:visible;transform:translate(-50%,0)}
+h1:focus{outline:none}
 .toast button{background:none;border:0;color:#a9c4ff;font-weight:600;white-space:nowrap;min-height:32px}
 .diff{display:grid;gap:4px}
 .diff div{display:grid;grid-template-columns:3.4em 1fr;gap:10px}

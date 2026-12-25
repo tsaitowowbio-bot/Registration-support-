@@ -11,8 +11,9 @@ const ROUTES = ['home', 'progress', 'plan', 'plan/compare', 'plan/if', 'timetabl
 
 const browser = await chromium.launch();
 let failed = 0;
+const only = process.argv[2];
 const waiting = [];
-const check = (...args) => waiting.push(args);
+const check = (...args) => { if (!only || args[0].includes(only)) waiting.push(args); };
 async function runCheck([name, viewport, run]) {
   const context = await browser.newContext({ viewport, acceptDownloads: true });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -46,7 +47,7 @@ for (const [label, size] of [['PC', PC], ['スマホ', PHONE]]) {
     await page.click('[data-act=keep] >> nth=0');
     assert.equal(await title(), '登録できます');
     await go('progress');
-    assert.match(await title(), /2028年3月に卒業できます/);
+    assert.match(await title(), /教務の回答しだいで、2028年3月に卒業できます/);
     await page.click('[data-act=undo]');
     assert.match(await title(), /このままでは履修できません/);
     await go('timetable'); await page.click('[data-act=keep] >> nth=0'); await page.reload();
@@ -72,6 +73,7 @@ check('公式の単位と食い違うと、卒業の判定を止める', PC, asy
   await page.click('#page .btn.pri');
   assert.match(await page.locator('#sheet').innerText(), /生命倫理学/);
   await go('home'); assert.match(await title(), /公式の単位/);
+  for (const r of ['home', 'plan', 'plan/if', 'plan/compare', 'course/gen', 'timetable']) { await go(r); assert.ok(!/のままです|に卒業できます|要件を満たす|条件は.*満たします|延びます/.test(await page.locator('#page').innerText()), `${r} に判定が残っている`); }
 });
 
 check('照合していない便覧では、判定に「参考」と付ける', PC, async ({ page, go }) => {
@@ -79,6 +81,54 @@ check('照合していない便覧では、判定に「参考」と付ける', P
   await go('progress'); assert.ok(!(await page.locator('.answer').innerText()).includes('参考'));
   await go('settings'); await page.selectOption('[data-change=demoVerify]', '1');
   await go('progress'); assert.match(await page.locator('.answer').innerText(), /参考/);
+});
+
+check('回答「含まない」を入れると判定が変わり、直した案に切り替えられる', PC, async ({ page, go, title }) => {
+  await go('timetable'); await page.click('[data-act=keep] >> nth=0');
+  await go('questions'); await page.click('[data-act=rule][data-arg="R-047"]'); await page.click('[data-arg="R-047,other"]');
+  await go('plan'); assert.match(await title(), /このままでは履修できません/);
+  await page.click('[data-act=repair]'); await page.click('[data-act=adoptSheet]');
+  assert.match(await title(), /計画どおりに取れば、.*卒業できます/);
+});
+
+check('計画が空でも、根拠のない卒業時期を出さない', PC, async ({ page, go, title }) => {
+  await go('home');
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-2') ?? 'null'); if (d) throw new Error('まだ保存されていないはず'); });
+  await go('timetable'); await page.click('[data-act=keep] >> nth=0');
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-2')); d.plan.placements = {}; localStorage.setItem('risyu-plan-2', JSON.stringify(d)); });
+  await page.reload();
+  for (const r of ['home', 'progress', 'plan', 'plan/if', 'plan/compare', 'timetable']) { await go(r); assert.ok(!/ままです|延びます|延びません|間に合います|登録できます/.test(await page.locator('#page').innerText()), r); }
+  await go('plan/if'); await page.click('[data-act=cert] >> nth=0'); assert.match(await page.locator('#sheet').innerText(), /この案なら/); await page.keyboard.press('Escape');
+  await go('plan'); await page.click('[data-act=repair]'); await page.click('[data-act=adoptSheet]'); assert.match(await title(), /卒業できます/);
+});
+
+check('手入力の単位が公式に入ったとき、食い違いを解ける', PC, async ({ page, go, title }) => {
+  await go('timetable'); await page.click('[data-act=keep] >> nth=0');
+  await go('settings'); await page.fill('#o-free', '8'); await page.click('[data-act=official]');
+  await go('progress'); await page.click('#page .btn.pri'); await page.click('[data-act=posted]');
+  assert.match(await title(), /卒業できます/);
+});
+
+check('別のタブの変更を引き継ぎ、入力途中の値は消えない', PC, async ({ page, go }) => {
+  await go('settings'); await page.fill('#o-sel', '14'); await page.fill('#c-cap', '26'); await page.click('[data-act=cap]');
+  assert.equal(await page.inputValue('#o-sel'), '14');
+  const other = await page.context().newPage(); await other.goto(`${url}#settings`);
+  await other.click('details summary'); await other.fill('#m-name', '他学部A'); await other.fill('#m-credits', '2'); await other.fill('#m-basis', '窓口'); await other.click('[data-act=addManual]');
+  await page.waitForFunction(() => document.querySelector('#manual').innerText.includes('他学部A'));
+  await go('timetable'); await page.click('[data-act=keep] >> nth=0');
+  assert.ok(await page.evaluate(() => localStorage.getItem('risyu-plan-2').includes('他学部A')));
+});
+
+check('キーボードと読み上げ：移動先に焦点が移り、消えた「元に戻す」は押せず、通知は開いた画面の手前に出る', PHONE, async ({ page, go }) => {
+  await go('timetable'); await page.click('[data-act=keep] >> nth=0');
+  await page.click('#bottom a[href="#progress"]');
+  await page.waitForFunction(() => document.activeElement.tagName === 'H1' && document.title.includes('卒業できます'));
+  await page.waitForFunction(() => !document.querySelector('#toast').classList.contains('on'));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#toast')).visibility === 'hidden');
+  await go('settings'); await page.fill('#o-sel', '10'); await page.fill('#o-free', '8'); await page.click('[data-act=official]');
+  await go('progress'); await page.click('#page .btn.pri'); await page.click('[data-act=askMismatch]'); await page.click('[data-act=copy]');
+  await page.locator('#toast', { hasText: 'コピーしました' }).waitFor();
+  await page.waitForFunction(() => { const b = document.querySelector('#toast').getBoundingClientRect(); return document.elementFromPoint(b.x + 20, b.y + b.height / 2)?.closest('#toast'); });
 });
 
 check('別の案に切り替えると、計画が変わり要件も満たす', PC, async ({ page, go, title }) => {
@@ -107,13 +157,13 @@ check('振り返りを記録すると、これからの時間の見込みが変�
   for (const id of ['cell', 'mol0', 'physio', 'plant', 'taxon']) { await go(`course/${id}`); await page.fill('#r-hours', '8'); await page.click('[data-act=reflect]'); }
   assert.notEqual(await before(), a);
   await go('course/cell'); await page.fill('#r-hours', '-1'); await page.click('[data-act=reflect]');
-  assert.match(await page.locator('#toast').innerText(), /0から60/);
+  await page.locator('#toast', { hasText: '0から60' }).waitFor();
 });
 
 check('手入力は文字のまま表示し、書き出して戻せる。壊れたファイルは断る', PC, async ({ page, go }) => {
   await go('settings'); await page.click('details summary');
   await page.fill('#m-name', '<img src=x onerror=alert(1)>'); await page.fill('#m-credits', '2'); await page.click('[data-act=addManual]');
-  assert.match(await page.locator('#toast').innerText(), /教務に確認した内容/);
+  await page.locator('#toast', { hasText: '教務に確認した内容' }).waitFor();
   await page.fill('#m-basis', '窓口で確認'); await page.click('[data-act=addManual]');
   assert.equal(await page.locator('#page img').count(), 0);
   assert.match(await page.locator('#manual').innerText(), /<img src=x/);
@@ -123,7 +173,10 @@ check('手入力は文字のまま表示し、書き出して戻せる。壊れ�
   await page.setInputFiles('[data-change=import]', { name: 'a.json', mimeType: 'application/json', buffer: readFileSync(path) });
   await page.waitForFunction(() => document.querySelector('#manual').innerText.includes('<img'));
   const broken = JSON.parse(readFileSync(path, 'utf8')); broken.plan.placements.unknown = '2026b';
-  for (const body of ['{', '{}', JSON.stringify(broken)]) {
+  const good = () => JSON.parse(readFileSync(path, 'utf8'));
+  const evil = good(); evil.plan.capOverride = { '2026b': '<img src=x onerror=alert(1)>' };
+  const noDate = good(); delete noDate.plan.official.asOf;
+  for (const body of ['{', '{}', 'null', JSON.stringify(broken), JSON.stringify(evil), JSON.stringify(noDate)]) {
     await page.setInputFiles('[data-change=import]', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(body) });
     await page.waitForFunction(() => document.querySelector('#toast').innerText.includes('読み込めませんでした'));
   }
@@ -145,7 +198,10 @@ check('抽選の代わりに入れ替え、カレンダーを保存し、質問�
   assert.match(ics, /SUMMARY:細胞生物学演習 発表/); assert.ok(!ics.includes('分子生物学演習 発表'));
   await go('questions'); await page.click('[data-act=copy]');
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /100単位以上/);
-  await page.click('[data-act=asked]'); await go('home'); assert.equal(await title(), '急いでやることはありません');
+  await page.click('[data-act=asked]'); await go('home'); assert.match(await title(), /回答を待っている質問が3件/);
+  for (const id of ['R-047', 'R-052', 'R-058']) { await go('questions'); await page.click(`[data-act=rule][data-arg="${id}"]`); await page.click(`[data-arg="${id},same"]`); }
+  await go('home'); assert.equal(await title(), '急いでやることはありません');
+  await go('progress'); assert.match(await title(), /計画どおりに取れば、2028年3月に卒業できます/);
 });
 
 check('科目を探して並べ替えられる', PC, async ({ page, go }) => {

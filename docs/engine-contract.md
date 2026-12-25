@@ -19,7 +19,8 @@ World  { model: Model, courses: Record<CourseId, Course> }
 Model  { totalMin, cap,                         // cap は1学期の履修上限（単位）
          categories: Category[],
          mandatory: CourseId[][],               // 必修。内側の配列は「この中から1つ」
-         thesis: { courseIds: CourseId[], minCredits } }
+         thesis: { courseIds: CourseId[], minCredits,
+                   categoryIds?: CategoryId[] } } // 着手条件に数える区分。省略時はすべて
 Category { id, name, min, max?, ruleId }         // max を超えた分は卒業単位に数えない
 Course { id, name, categoryId | null,           // null は資格課程など、卒業単位に数えない科目
          credits, countsTowardCap?,             // 省略時 true
@@ -37,7 +38,7 @@ State { entryYear, currentTerm: TermId,
         results: { courseId, term, outcome: 'passed' | 'failed' }[],   // currentTerm より前
         placements: Record<CourseId, TermId>,                          // currentTerm 以後の計画
         official: { credits: Record<CategoryId, number> } | null,      // 大学発行の区分別単位
-        manual: { id, name, credits, categoryId }[],                   // 本人が入力した単位
+        manual: { id, name, credits, categoryId, posted? }[],          // 本人が入力した単位。posted は公式に反映済み
         reflections: Record<CourseId, { hours: number }>,              // 受講後に記録した実際の時間
         capOverride: Record<TermId, number> }                          // 個別に認められた上限
 ```
@@ -45,12 +46,16 @@ State { entryYear, currentTerm: TermId,
 ## 関数
 
 - `earnedByCategory(world, state)` → `Record<CategoryId, number>`。合格した科目だけを数える自前計算。
-  同じ科目に合格が複数あっても1回だけ数える。手動の単位は含めない。
+  同じ科目に合格が複数あっても1回だけ数える。
+  手動の単位は、posted のものだけを含める。
 - `reconcile(world, state)` → `{ categoryId, official, own, diff }[]`。`diff = own - official`。差があるものだけ。
   `official` が null なら空配列。
 - `mismatchCandidates(world, state)` → `{ courseId, from, to }[]`。
   `from` で自前が多く `to` で自前が少なく、その科目1つを移すと両方の差の絶対値が減るもの。
   移すと両方の差が 0 になるものを先に並べる。同順位は id 順。
+- `creditsBeforeTerm(world, state, term)`：term が始まる前の単位の見込み。thesis の判定と同じ数え方
+  （区分の max を超えた分と、下の「余分な必修」は数えない。thesis.categoryIds があればその区分だけ）。
+  thesis の Issue の `credits` は、この値と必ず一致する。
 - `calibration(world, state)` → `{ factor, count }`。記録した時間 ÷ 推定時間 の中央値。
   記録が3件未満か、推定が 0 の科目しかないときは factor 1（count は件数のまま）。
 - `courseHours(world, state, courseId)`：記録があればその値、なければ 推定×factor。
@@ -75,6 +80,10 @@ State { entryYear, currentTerm: TermId,
     `counted = min(earned+manual+planned, max ?? ∞)`、`short = max(0, min - counted)`。
     status は、earned だけで min 以上なら `'done'`、counted が min 以上なら `'planned'`、それ以外は `'short'`。
     合格済みの科目を計画していても planned には足さない。
+  - manual は posted でないものだけ。posted は公式（または自前計算）の側に入っているため。
+  - 余分な必修：「この中から1つ」のグループでは、計画の科目を2つ目以降は planned に足さない
+    （グループの1科目に合格していれば、計画の分は足さない。複数を計画していれば、早い学期、次に id 順の1つだけ）。
+    余りが卒業単位になるかは便覧から断定できないので、少ないほうで計算する。solve も同じ数え方をする。
   - `total.counted` は rows の counted の合計、`total.short = max(0, totalMin - counted)`。
   - `missingMandatory`：合格も計画もされていない必修グループ（CourseId[][]）。
 - `assess(world, state)` → `{ verdict, progress, issues, mismatches }`。verdict は次の順で最初に当てはまるもの。

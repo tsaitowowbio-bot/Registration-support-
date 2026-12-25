@@ -106,7 +106,7 @@ export const COURSES = Object.fromEntries(
   [...pastEntries.map(e => e.course), ...OPEN_COURSES, ...CERT_COURSES].map(c => [c.id, c]));
 
 /** 配当表で2つの区分に載っていて、どちらに数えるかの読み取りが不確かな科目 */
-export const UNSURE_CATEGORY = { bioeth: '配当表の「専門選択」と「自由選択」の両方に載っています' };
+export const UNSURE_CATEGORY = { bioeth: { between: ['sel', 'free'], page: 58 } };
 
 /* ---------- 要件モデル ---------- */
 
@@ -143,11 +143,14 @@ export const RULES = {
   'R-041': { title: '自由選択', page: 60, value: '6単位以上', text: '上記以外に6単位以上を修得すること。', confidence: .9, approved: true },
   'R-050': { title: '1学期の履修上限', page: 60, value: '24単位', text: '1学期に履修登録できる単位数は、卒業要件に算入する授業科目について24単位を上限とする。', confidence: .95, approved: true },
   'R-047': { title: '卒業研究を始める条件の「100単位」に、教養と外国語を含むか', page: 61, value: '含むとみなして計算中', text: '卒業研究の履修には、100単位以上の修得を要する。', confidence: .55, approved: false,
-    question: '卒業研究を始める条件の「100単位以上」は、教養科目と外国語を含む修得単位の合計でしょうか。' },
+    question: '卒業研究を始める条件の「100単位以上」は、教養科目と外国語を含む修得単位の合計でしょうか。',
+    answers: { same: '含む', other: '含まない' } },
   'R-052': { title: '集中講義は、履修上限の対象か', page: 60, value: '対象とみなして計算中', text: '（集中講義の扱いについての注記が、訂正①で削除されている）', confidence: .58, approved: false,
-    question: '集中講義（例：臨海実習）は、1学期の履修上限の計算に含まれますか。含まれる場合、どの学期に数えますか。' },
+    question: '集中講義（例：臨海実習）は、1学期の履修上限の計算に含まれますか。含まれる場合、どの学期に数えますか。',
+    answers: { same: '対象に含む', other: '対象に含まない' } },
   'R-058': { title: '他学科の専門科目を「専門選択」に数えられる上限', page: 58, value: '数えないものとして計算中', text: '他学科の専門科目は、学科が認めたものに限り専門選択に算入できる。', confidence: .48, approved: false,
-    question: '他学科の専門科目を「専門選択」に算入できる単位数に上限はありますか。また「学科が認めたもの」の一覧はどこで確認できますか。' },
+    question: '他学科の専門科目を「専門選択」に算入できる単位数に上限はありますか。また「学科が認めたもの」の一覧はどこで確認できますか。',
+    answers: { same: '数えられない', other: '数えられる（該当する単位は手入力）' } },
 };
 
 export const VERIFICATION = {
