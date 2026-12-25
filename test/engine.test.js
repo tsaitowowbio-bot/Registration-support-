@@ -517,9 +517,11 @@ const compare = (a, b) => {
   return k < 0 ? 0 : Math.sign(a[k] - b[k]);
 };
 
+const passedIds = (s) => new Set(s.results.filter((r) => r.outcome === 'passed').map((r) => r.courseId));
+
 function bruteForce(w, s, options) {
   // 合格済みの科目は置くと repeat になるので試さない。hold の科目は今の学期のまま動かさない。
-  const done = new Set(s.results.filter((r) => r.outcome === 'passed').map((r) => r.courseId));
+  const done = passedIds(s);
   const held = (options.hold ?? []).filter((id) => options.terms.includes(s.placements[id]) && !done.has(id));
   const ids = Object.keys(w.courses).filter((id) => !done.has(id) && !held.includes(id));
   const placements = Object.fromEntries(held.map((id) => [id, s.placements[id]]));
@@ -848,7 +850,8 @@ test('solve matches brute force when the new fields are combined', () => {
     assert.equal(found.feasible, best !== null, `seed ${seed}`);
 
     // 早期の打ち切り（どうやっても無理という判断）を通るのは earliestPlan だけ。
-    const lastHeld = (options.hold ?? []).map((id) => s.placements[id]).sort().at(-1) ?? '';
+    const done = passedIds(s);
+    const lastHeld = (options.hold ?? []).filter((id) => !done.has(id)).map((id) => s.placements[id]).sort().at(-1) ?? '';
     const end = options.terms.find((t) => t >= lastHeld
       && bruteForce(w, s, { ...options, terms: options.terms.filter((x) => x <= t) }));
     const early = E.earliestPlan(w, s,
