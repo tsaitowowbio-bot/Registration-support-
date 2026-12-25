@@ -243,11 +243,14 @@ function effect(plan) {
   return `卒業できます（${notes.join('、')}）`;
 }
 
+/** 計画の違い。同じ学期の動きは1行にまとめる */
 function diffHtml(diff) {
-  const line = (label, list, text) => list.length ? `<div><span>${label}</span><p>${list.map(text).join('、')}</p></div>` : '';
-  const out = line('足す', diff.added, x => `${courseName(x.courseId)}（${termName(x.term)}）`)
-    + line('移す', diff.moved, x => `${courseName(x.courseId)}（${termName(x.from)} → ${termName(x.to)}）`)
-    + line('外す', diff.removed, x => `${courseName(x.courseId)}（${termName(x.term)}）`);
+  const lines = (label, list, where) => {
+    const byPlace = new Map();
+    for (const x of list) byPlace.set(where(x), [...(byPlace.get(where(x)) ?? []), x]);
+    return [...byPlace].sort(([x], [y]) => x.localeCompare(y)).map(([place, items], n) => `<div><span>${n ? '' : label}</span><p><b>${place}</b>　${mergePairs(items.map(x => x.courseId)).map(m => m.label).join('、')}</p></div>`).join('');
+  };
+  const out = lines('足す', diff.added, x => termName(x.term)) + lines('移す', diff.moved, x => `${termName(x.from)} → ${termName(x.to)}`) + lines('外す', diff.removed, x => termName(x.term));
   return out ? `<div class="diff">${out}</div>` : '<p class="sub">入れ替わる科目はありません。</p>';
 }
 const diffCount = d => d.added.length + d.removed.length + d.moved.length;

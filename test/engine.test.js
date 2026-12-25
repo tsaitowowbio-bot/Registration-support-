@@ -518,8 +518,11 @@ const compare = (a, b) => {
 };
 
 function bruteForce(w, s, options) {
-  const ids = Object.keys(w.courses);
-  const placements = {};
+  // 合格済みの科目は置くと repeat になるので試さない。hold の科目は今の学期のまま動かさない。
+  const done = new Set(s.results.filter((r) => r.outcome === 'passed').map((r) => r.courseId));
+  const held = (options.hold ?? []).filter((id) => options.terms.includes(s.placements[id]) && !done.has(id));
+  const ids = Object.keys(w.courses).filter((id) => !done.has(id) && !held.includes(id));
+  const placements = Object.fromEntries(held.map((id) => [id, s.placements[id]]));
   let best = null;
   const visit = (i) => {
     if (i === ids.length) {
@@ -819,14 +822,39 @@ test('earliestPlan passes hold through and cannot finish before a held course', 
   assert.equal(E.earliestPlan(w, s, { ...options, blocked: ['2027a'] }).graduation, '2026a');
 });
 
+// 組み合わせた問題のうち、その項目が入っているものを数える。
+const extensions = {
+  quarters: ({ world: w }) => Object.values(w.courses).some((c) => c.slots.some((x) => x.q)),
+  year: ({ world: w }) => Object.values(w.courses).some((c) => c.year),
+  capYear: ({ world: w }) => w.model.capYear !== undefined,
+  groups: ({ world: w }) => w.model.groups !== undefined,
+  exclusive: ({ world: w }) => w.model.exclusive !== undefined,
+  atLeast: ({ world: w }) => w.model.atLeast !== undefined,
+  thesisByCategory: ({ world: w }) => w.model.thesis.minByCategory !== undefined,
+  thesisByGroup: ({ world: w }) => w.model.thesis.minByGroup !== undefined,
+  hold: ({ options }) => Boolean(options.hold?.length),
+};
+
 test('solve matches brute force when the new fields are combined', () => {
   let feasible = 0;
   let infeasible = 0;
-  for (let seed = 1; seed <= 120; seed++) {
-    const { world: w, state: s, options } = extendedProblem(seed);
+  const seen = Object.fromEntries(Object.keys(extensions).map((key) => [key, 0]));
+  for (let seed = 1; seed <= 100; seed++) {
+    const problem = extendedProblem(seed);
+    const { world: w, state: s, options } = problem;
+    for (const key of Object.keys(seen)) if (extensions[key](problem)) seen[key]++;
     const best = bruteForce(w, s, options);
     const found = E.solve(w, s, options);
     assert.equal(found.feasible, best !== null, `seed ${seed}`);
+
+    // 早期の打ち切り（どうやっても無理という判断）を通るのは earliestPlan だけ。
+    const lastHeld = (options.hold ?? []).map((id) => s.placements[id]).sort().at(-1) ?? '';
+    const end = options.terms.find((t) => t >= lastHeld
+      && bruteForce(w, s, { ...options, terms: options.terms.filter((x) => x <= t) }));
+    const early = E.earliestPlan(w, s,
+      { from: s.currentTerm, latest: options.terms.at(-1), weights: options.weights, hold: options.hold });
+    assert.equal(early?.graduation, end, `seed ${seed}`);
+
     if (!found.feasible) {
       infeasible++;
       continue;
@@ -836,7 +864,8 @@ test('solve matches brute force when the new fields are combined', () => {
     assert.ok(['meets', 'complete'].includes(E.assess(w, found.state).verdict), `seed ${seed}`);
     assert.equal(compare(objective(w, s, options, found.placements), best), 0, `seed ${seed}`);
   }
-  assert.ok(feasible > 30 && infeasible > 30, `${feasible} / ${infeasible}`);
+  assert.ok(feasible > 25 && infeasible > 25, `${feasible} / ${infeasible}`);
+  for (const [key, count] of Object.entries(seen)) assert.ok(count >= 10, `${key} ${count}`);
 });
 
 test('solve handles a department-sized problem: about 110 courses over 8 terms', (t) => {

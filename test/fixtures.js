@@ -112,7 +112,7 @@ export function largeProblem(seed) {
 
 /**
  * 総当たりできる大きさで、実在の便覧に合わせた項目（クォーター、年次、年度の上限、group、exclusive、
- * atLeast、着手条件の内訳）を組み合わせた問題。
+ * atLeast、着手条件の内訳、hold）を組み合わせた問題。総当たりが速く終わるように科目は少なくする。
  */
 export function extendedProblem(seed) {
   const rnd = seeded(seed * 7919);
@@ -120,7 +120,7 @@ export function extendedProblem(seed) {
   const chance = (p) => rnd() < p;
   const currentTerm = chance(0.5) ? '2026b' : '2026a';
   const terms = currentTerm === '2026b' ? ['2026b', '2027a', '2027b'] : ['2026a', '2026b', '2027a'];
-  const n = 6 + int(2);
+  const n = 5 + int(2);
   const cell = () => ({ day: int(2), period: 1 + int(2), ...(chance(0.6) ? { q: 1 + int(2) } : {}) });
   const courses = [];
   for (let i = 0; i < n; i++) {
@@ -134,11 +134,17 @@ export function extendedProblem(seed) {
     if (i > 0 && chance(0.2)) extra.prereqs = [`c${int(i)}`];
     courses.push(course(`c${i}`, ['x', 'y', 'z'][int(3)], 1 + int(3), extra));
   }
-  courses.push(course('p0', ['x', 'y'][int(2)], 1 + int(2)), course('p1', 'x', 1 + int(3)));
+  // p0 は合格済み、p1 は落とした科目。
   const results = [];
-  if (chance(0.6)) results.push({ courseId: 'p0', term: '2026a', outcome: 'passed' });
-  if (chance(0.4)) results.push({ courseId: 'p1', term: '2026a', outcome: 'failed' });
-  if (currentTerm === '2026a') results.forEach((r) => { r.term = '2025b'; });
+  const term = currentTerm === '2026b' ? '2026a' : '2025b';
+  if (chance(0.6)) {
+    courses.push(course('p0', ['x', 'y'][int(2)], 1 + int(2)));
+    results.push({ courseId: 'p0', term, outcome: 'passed' });
+  }
+  if (chance(0.35)) {
+    courses.push(course('p1', 'x', 1 + int(3)));
+    results.push({ courseId: 'p1', term, outcome: 'failed' });
+  }
 
   const mandatory = [['c0']];
   if (chance(0.4)) mandatory.push(['c1', 'c2']);
@@ -179,7 +185,13 @@ export function extendedProblem(seed) {
   if (chance(0.25)) extra.firstYear = 2026;
   const pick = () => (chance(0.5) ? 0 : 1);
   const weights = { interest: pick(), balance: pick(), days: pick(), stay: [0, 0, 0.5, 100][int(4)] };
-  return { world: world(courses, model), state: state(extra), options: { terms, weights } };
+  const options = { terms, weights };
+  if (chance(0.5)) {
+    options.hold = courses
+      .filter((c) => c.halves.includes(placements[c.id]?.slice(4)) && chance(0.7))
+      .map((c) => c.id);
+  }
+  return { world: world(courses, model), state: state(extra), options };
 }
 
 /**

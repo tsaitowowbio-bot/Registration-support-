@@ -177,6 +177,7 @@ h1:focus{outline:none}
 .toast button{background:none;border:0;color:#a9c4ff;font-weight:600;white-space:nowrap;min-height:32px}
 .diff{display:grid;gap:4px}
 .diff div{display:grid;grid-template-columns:3.4em 1fr;gap:10px}
+.diff b{font-weight:600;font-size:13px}
 .diff span{color:var(--sub);font-size:13px;line-height:1.9}
 
 @media (max-width:860px){
