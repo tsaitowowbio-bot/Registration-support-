@@ -114,3 +114,57 @@ State { entryYear, currentTerm: TermId,
   元の科目が「この中から1つ」の必修なら、同じグループの科目を先に並べる。次に verdict の良い順、関心の高い順。
   verdict は差し替えた後の assess の結果。
 - `diffPlacements(before, after)` → `{ added:[{courseId, term}], removed:[{courseId, term}], moved:[{courseId, from, to}] }`。
+
+## 実在の便覧に合わせた拡張（すべて省略できる。省略時の結果は、上の約束事と1つも変わらない）
+
+神戸大学理学部生物学科 2025年度入学者の規則を表すために要るもの。
+
+### 時間割
+- `Course.slots[].q?: 1 | 2`：学期の前半（1）か後半（2）のクォーターだけの授業。省略時は両方。
+  同じ曜限でも、クォーターが違えば重ならない。1科目が前半と後半で別の曜限を持つこともある。
+- `conflict` の Issue は `quarters: (1|2)[]` を持つ（省略時の科目どうしなら [1,2]）。
+  前半と後半で重なる科目の組が同じなら1件にまとめ、違えば別の Issue にする。
+- `termDays` は、どちらかのクォーターに授業がある曜日の数。
+
+### 学年
+- `State.firstYear?: number`：1年次として数え始める年度。省略時は entryYear。休学した人は entryYear より後になる。
+- `Course.year?: number`：配当年次。`学期の年度 - firstYear + 1 < year` の学期には置けない。
+  planIssues は `{ kind:'tooEarly', term, courseId, year }` を返し、solve は置かない。
+- `studyYear(state, term)`：その学期の年次（数）。`gradeLabel` は今のまま（呼ぶ側が firstYear を渡す）。
+
+### 履修上限
+- `Model.capYear?: number`：1年度（前期＋後期）に登録できる単位。
+  `{ kind:'capYear', term, year, credits, cap }`。term は、その年度で計画のある最後の学期。
+  currentTerm が後期のときは、同じ年度の前期の results（不合格も、CAP に数える科目だけ）を足す。
+- `capOverride` のキーに年度（`'2027'`）を書くと、capYear を上書きする。
+- `yearCredits(world, state, year)`：その年度に登録する単位。
+
+### 区分
+- `Model.groups?: { id, name, categoryIds, min, max?, ruleId }[]`：複数の区分を合わせた下限と上限。
+  区分ごとの counted を足してから、max で頭打ちにする。1つの区分は、多くても1つの group に入る。
+  - `progress().groups`：`{ groupId, min, max, counted, raw, short }[]`（raw は頭打ちにする前）。省略時は空配列。
+  - `total.counted` は、group に入る区分については group の counted を使う。
+  - group の short があれば verdict は 'short'。
+- `Model.exclusive?: CourseId[][]`：同じ組からは1つだけ卒業単位に数える（合格済みを優先し、次に早い学期、次に id 順）。
+  - 修得単位の自前計算（earnedByCategory）でも1つだけ数える（単位の大きいもの、同じなら id 順）。
+  - 計画で2つ目以降になる科目について `{ kind:'exclusive', term, courseId, with }` を出す（with は数えるほうの科目）。
+    「この中から1つ」の必修グループと同じ組が両方に書かれることがある。
+- `Model.atLeast?: { id, name, courseIds, minCredits, ruleId }[]`：この科目の中から minCredits 以上。
+  exclusive で数えない科目は足さない。`progress().atLeast`：`{ id, minCredits, credits, short }[]`。short があれば verdict は 'short'。
+
+### 特別研究の着手条件
+- `thesis.minCredits` は省略できる（省略時 0）。
+- `thesis.minByCategory?: Record<CategoryId, number>` と `thesis.minByGroup?: Record<GroupId, number>`：
+  着手する学期の前までに要る単位。thesis の Issue に `shortfalls: { categoryId? , groupId?, credits, min }[]` を足す（なければ空配列）。
+  shortfalls が空でなければ Issue を出す。
+- thesis の科目どうしの順番は、これまでどおり prereqs で表す。
+
+### solve と earliestPlan
+- 上のすべてを制約として守る。exclusive の2つ目は入れない。
+- 学期は最大 12、候補科目は約 110 を想定する。ブラウザで1回 500ms 以内を目標にする。
+- 今の計画を残す重み（stay）が大きいときは、これまでどおり変更の少ない案にする。
+- `Course.halves` が空の科目（その年度に開講のない科目）は、計画に入れない。
+- `options.hold?: CourseId[]`：今の置き場所のまま動かさない科目。解く学期に置いてある科目は、locked の学期の科目と同じく固定し、同じ学期の他の科目は動かせる。置いていない、合格済み、今の学期に落として今の学期に置いたままの科目は、固定しない。earliestPlan も同じで、固定する科目の学期より前は卒業の候補にしない（blocked の学期に置いた科目は固定しない）。
+
+### afterFailing・lotteryFallbacks・diffPlacements
+- 新しい制約の下でも同じ意味で動く。lotteryFallbacks は exclusive の相手も候補にしてよい。

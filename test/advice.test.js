@@ -5,7 +5,9 @@ import {
   newIssuesIfPlaced, openQuestions, pendingThreat, placeCourse, PLAN_PRESETS, planWorks, removeCourse, repairPlan, todoList, upcomingDates,
 } from '../src/advice.js';
 import { creditsBeforeTerm, planIssues, reconcile } from '../src/engine.js';
-import { CERTIFICATIONS, COURSES, DEMO_STATE, EQUIVALENTS, MODEL, OFFICIAL_MISMATCHING, RULES } from '../src/data.js';
+import { CERTIFICATIONS, COURSES, DEMO, EQUIVALENTS, MODEL, RULES } from './demo/data.js';
+
+const { state: DEMO_STATE, mismatching: OFFICIAL_MISMATCHING } = DEMO;
 
 const world = { model: MODEL, courses: COURSES, equivalents: EQUIVALENTS };
 const clean = removeCourse(DEMO_STATE, 'eco');
@@ -85,7 +87,7 @@ test('教員の授業を足すとき、もう計画にあれば何もしない',
 test('卒業研究の前の単位。教養と外国語を除くと条件に届かない', () => {
   assert.equal(creditsBeforeTerm(world, clean, '2027a'), 87 + 2 + 17);
   const [q] = openQuestions(world, clean, RULES, {});
-  assert.deepEqual([q.ruleId, q.threatens, q.credits], ['R-047', true, 77]);
+  assert.deepEqual([q.ruleId, q.threatens, q.problem.credits], ['R-047', true, 77]);
 });
 
 test('回答待ちの質問も、卒業の判定を保留にし続ける。回答が来たら保留が消える', () => {
@@ -95,7 +97,7 @@ test('回答待ちの質問も、卒業の判定を保留にし続ける。回�
 });
 
 test('「教養と外国語は含まない」という回答は計算に反映され、直した計画は条件を満たす', () => {
-  const strict = applyAnswers(world, { 'R-047': 'other' });
+  const strict = applyAnswers(world, RULES, { 'R-047': 'other' });
   assert.deepEqual(planIssues(strict, clean).map(i => [i.kind, i.term, i.credits]), [['thesis', '2027a', 77]]);
   const r = repairPlan(strict, clean);
   assert.equal(r.kind, 'reach');
@@ -106,7 +108,7 @@ test('「教養と外国語は含まない」という回答は計算に反映�
 test('集中講義が上限に入らないという回答で、上限超えが消える', () => {
   const over = { ...clean, placements: { ...clean.placements, weather: '2026b', ip: '2026b', genome: '2026b', signal: '2026b' } };
   assert.ok(planIssues(world, over).some(i => i.kind === 'cap'));
-  assert.ok(!planIssues(applyAnswers(world, { 'R-052': 'other' }), over).some(i => i.kind === 'cap'));
+  assert.ok(!planIssues(applyAnswers(world, RULES, { 'R-052': 'other' }), over).some(i => i.kind === 'cap'));
   assert.equal(openQuestions(world, over, RULES, {}).find(q => q.ruleId === 'R-052').helps, true);
   assert.equal(openQuestions(world, clean, RULES, {}).find(q => q.ruleId === 'R-052').helps, false);
 });

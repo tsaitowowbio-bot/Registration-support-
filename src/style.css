@@ -128,6 +128,36 @@ button.cell:hover,button.cell:focus-visible{color:var(--sub);border-color:#b9c0c
 .crs b{display:block;font-size:11px;font-weight:600;color:var(--brand)}
 .clash .crs{background:#fff}
 
+/* 学期を1行にたたんだ一覧。棒は単位、縦線は1学期の上限 */
+summary{cursor:pointer}
+summary.row{list-style:none}
+summary.row::-webkit-details-marker,.term>summary::-webkit-details-marker{display:none}
+summary.row::after,.term>summary::after{content:"›";color:#a4acb9;font-size:18px;transition:transform .15s}
+[open]>summary.row::after,.term[open]>summary::after{transform:rotate(90deg)}
+.term{border-top:1px solid var(--line)}
+.term:last-child{border-bottom:1px solid var(--line)}
+.term>summary{list-style:none;display:grid;grid-template-columns:8em minmax(60px,1fr) 6.5em auto 12px;gap:16px;align-items:center;padding:10px 4px}
+.term>summary:hover{background:#fafbfc}
+.term>summary::after{grid-column:5}
+.term small{display:block;color:var(--sub);font-size:12.5px;font-weight:400}
+.term .track{position:relative;height:10px;background:var(--soft);border-radius:3px}
+.term .track i{position:absolute;inset:0 auto 0 0;background:#2a78d6;border-radius:0 4px 4px 0}
+.term .track i.over{background:#eda100}
+.term .track u{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-2px;background:#52514e}
+.term>.rows{margin:0 0 20px 8em;padding-left:16px}
+.term>.rows .row{padding:7px 4px;min-height:40px}
+.fold{margin-top:10px}
+.fold>summary{padding:6px 0}
+.fold>summary+*{margin-top:8px}
+.seg{display:inline-flex;border:1px solid #cfd5dd;border-radius:8px;overflow:hidden;margin-top:4px}
+.seg button{border:0;background:#fff;padding:7px 14px;min-height:40px;color:var(--sub)}
+.seg button[aria-pressed=true]{background:var(--brandbg);color:var(--brand);font-weight:600}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px 12px;padding:8px 0}
+.check{display:flex;gap:8px;align-items:center;min-height:36px;font-size:14px}
+.setup .app{display:block}
+.setup .side,.setup .bottom{display:none}
+.setup .page{margin:0 auto;max-width:620px}
+
 dialog{border:0;border-radius:14px;padding:0;width:min(560px,calc(100vw - 24px));max-height:86vh;box-shadow:0 20px 60px rgba(16,24,40,.25);color:var(--ink)}
 dialog::backdrop{background:rgba(16,24,40,.4)}
 .sheet{padding:22px 24px 26px;display:grid;gap:16px}
@@ -173,8 +203,10 @@ h1:focus{outline:none}
   .cell{min-height:70px;padding:2px} .cell.clash{padding:1px}
   .crs{font-size:11px;padding:4px;line-height:1.35} .crs b{font-size:10px}
   .filters{grid-template-columns:1fr 1fr} .filters :first-child{grid-column:1/-1}
+  .term>summary{grid-template-columns:5.6em minmax(40px,1fr) 5em auto 10px;gap:10px}
+  .term>.rows{margin-left:0;padding-left:12px}
   .cmp thead{display:none}
-  .cmp tr{display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid var(--line);padding:6px 0}
+  .cmp tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));border-bottom:1px solid var(--line);padding:6px 0}
   .cmp td{border:0;padding:4px 6px;text-align:left!important}
   .cmp td:first-child{grid-column:1/-1}
   .cmp td::before{content:attr(data-l);display:block;font-size:12px;color:var(--sub)}

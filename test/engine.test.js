@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as E from '../src/engine.js';
-import { MODEL, COURSES, DEMO_STATE } from '../src/data.js';
-import { course, slot, world, state, passed, failed, smallProblem, largeProblem } from './fixtures.js';
+import { MODEL, COURSES, DEMO } from './demo/data.js';
+import { course, slot, world, state, passed, failed, smallProblem, largeProblem, extendedProblem, realSizeProblem } from './fixtures.js';
 
 const cats = (...rows) => rows.map(([id, min, max]) => ({ id, name: id, min, max, ruleId: 'R' }));
 const noWeights = { interest: 0, balance: 0, days: 0 };
@@ -124,8 +124,8 @@ test('planIssues reports one conflict per shared period, in the same term only',
     course('a', 'x', 2, { slots: [slot(2, 3), slot(2, 4)] }),
   ]);
   assert.deepEqual(E.planIssues(w, state({ placements: { a: '2026a', b: '2026a' } })), [
-    { kind: 'conflict', term: '2026a', day: 2, period: 3, courseIds: ['a', 'b'] },
-    { kind: 'conflict', term: '2026a', day: 2, period: 4, courseIds: ['a', 'b'] },
+    { kind: 'conflict', term: '2026a', day: 2, period: 3, quarters: [1, 2], courseIds: ['a', 'b'] },
+    { kind: 'conflict', term: '2026a', day: 2, period: 4, quarters: [1, 2], courseIds: ['a', 'b'] },
   ]);
   assert.deepEqual(E.planIssues(w, state({ placements: { a: '2026a', b: '2026b' } })), []);
 });
@@ -157,7 +157,7 @@ const thesisWorld = world(
 test('thesis condition: not enough credits by the end of the previous term', () => {
   const s = state({ placements: { m: '2026a', th: '2026b', o: '2026b' } });
   assert.deepEqual(E.planIssues(thesisWorld, s),
-    [{ kind: 'thesis', term: '2026b', credits: 2, minCredits: 6, missing: [] }]);
+    [{ kind: 'thesis', term: '2026b', credits: 2, minCredits: 6, missing: [], shortfalls: [] }]);
   const enough = { ...s, results: [passed('o')], manual: [{ id: 'z', name: 'z', credits: 2, categoryId: 'x' }],
     placements: { m: '2026a', th: '2026b' } };
   assert.deepEqual(E.planIssues(thesisWorld, enough), []);
@@ -169,7 +169,7 @@ test('thesis condition: a missing mandatory course blocks it even with enough cr
     placements: { m: '2026b', th: '2026b' },
   });
   assert.deepEqual(E.planIssues(thesisWorld, s),
-    [{ kind: 'thesis', term: '2026b', credits: 8, minCredits: 6, missing: [['m']] }]);
+    [{ kind: 'thesis', term: '2026b', credits: 8, minCredits: 6, missing: [['m']], shortfalls: [] }]);
   assert.deepEqual(E.planIssues(thesisWorld, { ...s, placements: { m: '2026a', th: '2026b' } }), []);
 });
 
@@ -181,7 +181,7 @@ test('thesis.categoryIds limits what counts toward the thesis start condition', 
   const s = state({ placements: { a: '2026a', b: '2026a', th: '2026b' } });
   assert.deepEqual(E.planIssues(all, s), []);
   assert.deepEqual(E.planIssues(onlyX, s),
-    [{ kind: 'thesis', term: '2026b', credits: 2, minCredits: 4, missing: [] }]);
+    [{ kind: 'thesis', term: '2026b', credits: 2, minCredits: 4, missing: [], shortfalls: [] }]);
   assert.equal(E.creditsBeforeTerm(all, s, '2026b'), 6);
   assert.equal(E.creditsBeforeTerm(onlyX, s, '2026b'), 2);
 
@@ -569,9 +569,307 @@ test('solve handles 40 courses over six terms within 300 ms', () => {
   assert.ok(ms < 300, `${ms} ms`);
 });
 
+/* ---------- 実在の便覧に合わせた拡張 ---------- */
+
+const q = (day, period, quarter) => ({ day, period, q: quarter });
+
+test('quarters: the same period clashes only in a shared quarter, and both quarters of one pair are one issue', () => {
+  const w = world([
+    course('a', 'x', 1, { slots: [q(0, 1, 1)] }),
+    course('b', 'x', 1, { slots: [q(0, 1, 2)] }),
+    course('c', 'x', 2, { slots: [slot(0, 1)] }),
+    course('d', 'x', 2, { slots: [slot(1, 1)] }),
+    course('e', 'x', 2, { slots: [slot(1, 1)] }),
+    course('f', 'x', 2, { slots: [q(2, 1, 1), q(3, 2, 2)] }),
+  ]);
+  const issues = (...ids) => E.planIssues(w, state({ placements: Object.fromEntries(ids.map((id) => [id, '2026a'])) }));
+  const clash = (day, quarters, courseIds) => ({ kind: 'conflict', term: '2026a', day, period: 1, quarters, courseIds });
+  assert.deepEqual(issues('a', 'b', 'f'), []);
+  assert.deepEqual(issues('a', 'c'), [clash(0, [1], ['a', 'c'])]);
+  assert.deepEqual(issues('a', 'b', 'c'), [clash(0, [1], ['a', 'c']), clash(0, [2], ['b', 'c'])]);
+  assert.deepEqual(issues('d', 'e'), [clash(1, [1, 2], ['d', 'e'])]);
+  assert.equal(E.termDays(w, state({ placements: { f: '2026a', a: '2026a' } }), '2026a'), 3);
+});
+
+test('quarters: solve shares a period between quarters and separates real clashes', () => {
+  const w = world([
+    course('a', 'x', 1, { slots: [q(0, 1, 1)] }),
+    course('b', 'x', 1, { slots: [q(0, 1, 2)] }),
+    course('c', 'x', 2, { slots: [slot(0, 1)] }),
+  ], { mandatory: [['a'], ['b'], ['c']] });
+  const r = solve(w, state());
+  assert.equal(r.feasible, true);
+  assert.equal(r.placements.a, r.placements.b);
+  assert.notEqual(r.placements.c, r.placements.a);
+  assert.equal(solve(w, state(), { terms: ['2026a'] }).feasible, false);
+});
+
+test('study year: courses wait for their year, counted from firstYear', () => {
+  const w = world([course('a', 'x', 2, { year: 2 })], { mandatory: [['a']] });
+  const s = state({ entryYear: 2025, placements: { a: '2026a' } });
+  assert.equal(E.studyYear(s, '2026b'), 2);
+  assert.deepEqual(E.planIssues(w, s), []);
+  const back = { ...s, firstYear: 2026 };
+  assert.equal(E.studyYear(back, '2026b'), 1);
+  assert.deepEqual(E.planIssues(w, back), [{ kind: 'tooEarly', term: '2026a', courseId: 'a', year: 2 }]);
+  const terms = ['2026a', '2026b', '2027a'];
+  assert.deepEqual(solve(w, back, { terms }).placements, { a: '2027a' });
+  assert.equal(solve(w, back).feasible, false);
+});
+
+const yearWorld = world(
+  [course('a', 'x', 2), course('b', 'x', 2), course('c', 'x', 2), course('old', 'x', 3), course('lost', 'x', 1),
+    course('cert', null, 4, { countsTowardCap: false })],
+  { capYear: 8 });
+
+test('capYear counts both halves, including failed and passed results of the first half', () => {
+  const s = state({
+    currentTerm: '2026b',
+    results: [passed('old', '2026a'), failed('lost', '2026a'), passed('cert', '2026a'), passed('a', '2025b')],
+    placements: { b: '2026b', c: '2026b' },
+  });
+  assert.equal(E.yearCredits(yearWorld, s, 2026), 8);
+  assert.deepEqual(E.planIssues(yearWorld, s), []);
+  const lower = { ...yearWorld, model: { ...yearWorld.model, capYear: 7 } };
+  assert.deepEqual(E.planIssues(lower, s), [{ kind: 'capYear', term: '2026b', year: 2026, credits: 8, cap: 7 }]);
+  assert.deepEqual(E.planIssues(lower, { ...s, capOverride: { 2026: 8 } }), []);
+});
+
+test('capYear reports the last planned term of the year, and solve keeps each year under it', () => {
+  const tight = { ...yearWorld, model: { ...yearWorld.model, capYear: 4, mandatory: [['a'], ['b'], ['c']] } };
+  const s = state({ placements: { a: '2026a', b: '2026a', c: '2026b' } });
+  assert.deepEqual(E.planIssues(tight, s), [{ kind: 'capYear', term: '2026b', year: 2026, credits: 6, cap: 4 }]);
+  const r = solve(tight, state(), { terms: ['2026a', '2026b', '2027a'] });
+  assert.equal(r.feasible, true);
+  assert.deepEqual([E.yearCredits(tight, r.state, 2026), E.yearCredits(tight, r.state, 2027)], [4, 2]);
+  assert.equal(solve(tight, state()).feasible, false);
+});
+
+test('capYear: a year already over the cap by past results takes nothing, not even courses outside the cap', () => {
+  const w = world([course('old', 'x', 6), course('k', null, 2, { countsTowardCap: false })],
+    { capYear: 4, mandatory: [['k']] });
+  const s = state({ currentTerm: '2026b', results: [passed('old', '2026a')] });
+  const r = solve(w, s, { terms: ['2026b', '2027a'] });
+  assert.equal(r.feasible, true);
+  assert.deepEqual(r.placements, { k: '2027a' });
+});
+
+const groupWorld = world(
+  [course('h1', 'h', 4), course('h2', 'h', 4), course('o1', 'o', 2), course('o2', 'o', 2), course('s', 's', 4)],
+  {
+    totalMin: 14, categories: cats(['h', 2], ['o', 0, 4], ['s', 0]),
+    groups: [{ id: 'g', name: 'g', categoryIds: ['h', 'o'], min: 10, max: 10, ruleId: 'R' }],
+  });
+
+test('groups clamp the combined credits and a shortfall makes the verdict short', () => {
+  const over = state({ results: [passed('h1'), passed('h2'), passed('o1'), passed('o2')] });
+  const p = E.progress(groupWorld, over);
+  assert.deepEqual(p.groups, [{ groupId: 'g', min: 10, max: 10, counted: 10, raw: 12, short: 0 }]);
+  assert.deepEqual([p.total.earned, p.total.counted, p.total.short], [12, 10, 4]);
+  assert.equal(E.assess(groupWorld, over).verdict, 'short');
+  const under = E.progress(groupWorld, state({ results: [passed('h1'), passed('o1'), passed('s')] }));
+  assert.deepEqual(under.groups, [{ groupId: 'g', min: 10, max: 10, counted: 6, raw: 6, short: 4 }]);
+  const noTotal = { ...groupWorld, model: { ...groupWorld.model, totalMin: 0 } };
+  assert.equal(E.assess(noTotal, state({ results: [passed('h1'), passed('o1')] })).verdict, 'short');
+
+  const r = solve(groupWorld, state());
+  assert.equal(r.feasible, true);
+  assert.ok('s' in r.placements);
+  assert.equal(E.progress(groupWorld, r.state).groups[0].counted, 10);
+  assert.deepEqual(E.progress(world([course('a', 'x', 2)]), state()).groups, []);
+});
+
+const rivalWorld = world(
+  [course('a', 'x', 2), course('b', 'x', 3), course('c', 'x', 2)],
+  { exclusive: [['a', 'b']] });
+
+test('exclusive: only one of the set counts, passed first, then the earlier term, then the id', () => {
+  const both = state({ results: [passed('a'), passed('b')] });
+  assert.deepEqual(E.earnedByCategory(rivalWorld, both), { x: 3, y: 0 });
+  assert.deepEqual(E.planIssues(rivalWorld, both), []);
+  // 数えていない a は、区分違いの候補にしない。
+  assert.deepEqual(E.mismatchCandidates(rivalWorld, { ...both, official: { credits: { x: 1, y: 2 } } }),
+    [{ courseId: 'b', from: 'x', to: 'y' }]);
+
+  const later = state({ placements: { a: '2026b', b: '2026a' } });
+  assert.deepEqual(E.planIssues(rivalWorld, later),
+    [{ kind: 'exclusive', term: '2026b', courseId: 'a', with: 'b' }]);
+  assert.equal(E.progress(rivalWorld, later).total.counted, 3);
+  assert.equal(E.creditsBeforeTerm(rivalWorld, later, '2027a'), 3);
+  assert.deepEqual(E.planIssues(rivalWorld, state({ placements: { a: '2026a', b: '2026a' } })),
+    [{ kind: 'exclusive', term: '2026a', courseId: 'b', with: 'a' }]);
+
+  const withPassed = state({ results: [passed('a')], placements: { b: '2026a' } });
+  assert.deepEqual(E.planIssues(rivalWorld, withPassed),
+    [{ kind: 'exclusive', term: '2026a', courseId: 'b', with: 'a' }]);
+  assert.equal(E.progress(rivalWorld, withPassed).total.counted, 2);
+  const official = { ...withPassed, official: { credits: { x: 2, y: 0 } } };
+  assert.equal(E.progress(rivalWorld, official).total.counted, 2);
+});
+
+test('exclusive: solve never takes the second course, whether the first is passed or planned', () => {
+  const need = { ...rivalWorld, model: { ...rivalWorld.model, totalMin: 5 } };
+  const planned = solve(need, state());
+  assert.equal(planned.feasible, true);
+  assert.deepEqual(Object.keys(planned.placements).sort(), ['b', 'c']);
+  const after = solve(need, state({ results: [passed('b')] }));
+  assert.deepEqual(Object.keys(after.placements), ['c']);
+  assert.equal(solve(need, state({ results: [passed('b')] }), { forced: ['a'] }).feasible, false);
+  const six = { ...rivalWorld, model: { ...rivalWorld.model, totalMin: 6 } };
+  assert.equal(solve(six, state()).feasible, false);
+});
+
+const listWorld = world(
+  [course('a', 'x', 1), course('b', 'x', 2), course('c', 'x', 2), course('d', 'x', 2)],
+  { exclusive: [['a', 'b']], atLeast: [{ id: 'l', name: 'l', courseIds: ['a', 'c'], minCredits: 3, ruleId: 'R' }] });
+
+test('atLeast counts listed courses but not the ones exclusive drops', () => {
+  const list = (s) => E.progress(listWorld, s).atLeast;
+  assert.deepEqual(list(state({ results: [passed('a'), passed('c')] })),
+    [{ id: 'l', minCredits: 3, credits: 3, short: 0 }]);
+  const dropped = state({ results: [passed('a'), passed('b'), passed('c')] });
+  assert.deepEqual(list(dropped), [{ id: 'l', minCredits: 3, credits: 2, short: 1 }]);
+  assert.equal(E.assess(listWorld, dropped).verdict, 'short');
+
+  const ok = solve(listWorld, state());
+  assert.equal(ok.feasible, true);
+  assert.deepEqual(Object.keys(ok.placements).sort(), ['a', 'c']);
+  assert.equal(solve(listWorld, state({ results: [passed('b')] })).feasible, false);
+});
+
+test('atLeast also counts courses that belong to no category, and solve picks them', () => {
+  const w = world([course('k', null, 2), course('a', 'x', 2)],
+    { atLeast: [{ id: 'l', name: 'l', courseIds: ['k'], minCredits: 2, ruleId: 'R' }] });
+  assert.deepEqual(Object.keys(solve(w, state()).placements), ['k']);
+});
+
+const gateWorld = world(
+  [course('a', 'x', 2), course('b', 'y', 2), course('c', 'z', 2), course('th', 'x', 4)],
+  {
+    categories: cats(['x', 0], ['y', 0], ['z', 0]),
+    groups: [{ id: 'g', name: 'g', categoryIds: ['y', 'z'], min: 0, max: 3, ruleId: 'R' }],
+    thesis: { courseIds: ['th'], minByCategory: { x: 2 }, minByGroup: { g: 3 } },
+  });
+
+test('thesis shortfalls by category and group, with minCredits left out', () => {
+  const s = state({ placements: { b: '2026a', th: '2026b' } });
+  assert.deepEqual(E.planIssues(gateWorld, s), [{
+    kind: 'thesis', term: '2026b', credits: 2, minCredits: 0, missing: [],
+    shortfalls: [{ categoryId: 'x', credits: 0, min: 2 }, { groupId: 'g', credits: 2, min: 3 }],
+  }]);
+  const enough = state({ placements: { a: '2026a', b: '2026a', c: '2026a', th: '2026b' } });
+  assert.deepEqual(E.planIssues(gateWorld, enough), []);
+  // group の上限を超える分は、着手条件の合計にも数えない。
+  assert.equal(E.creditsBeforeTerm(gateWorld, enough, '2026b'), 5);
+
+  const r = solve(gateWorld, state(), { forced: ['th'] });
+  assert.equal(r.feasible, true);
+  assert.equal(r.placements.th, '2026b');
+  assert.deepEqual(E.planIssues(gateWorld, r.state), []);
+  const early = E.earliestPlan(gateWorld, state(), { from: '2026a', latest: '2027b', weights: noWeights, forced: ['th'] });
+  assert.equal(early.graduation, '2026b');
+});
+
+test('a course with no offered half is never planned', () => {
+  const w = world([course('gone', 'x', 2, { halves: [] }), course('a', 'x', 2)], { totalMin: 2 });
+  assert.deepEqual(Object.keys(solve(w, state()).placements), ['a']);
+  assert.equal(solve(w, state(), { forced: ['gone'] }).feasible, false);
+});
+
+test('lotteryFallbacks works under capYear, study years and exclusive', () => {
+  const w = world([
+    course('L', 'x', 2), course('same', 'x', 2), course('more', 'x', 3), course('later', 'x', 2, { year: 4 }),
+    course('pair', 'x', 2), course('early', 'x', 2),
+  ], { capYear: 4, exclusive: [['L', 'pair'], ['early', 'same2']] });
+  // L を外すと、年度で計画のある最後の学期は 2026a にずれる。
+  const s = state({ placements: { early: '2026a', L: '2026b' } });
+  assert.deepEqual(E.lotteryFallbacks(w, s, 'L').map((r) => r.courseId), ['pair', 'same']);
+  const over = state({ results: [failed('more', '2026a')], currentTerm: '2026b', placements: { L: '2026b' } });
+  assert.deepEqual(E.lotteryFallbacks(w, over, 'L').map((r) => r.courseId), []);
+});
+
+test('hold keeps a placed course where it is while the others move', () => {
+  const clash = { slots: [slot(0, 1)] };
+  const w = world([course('m', 'x', 2, clash), course('o', 'x', 2, clash)], { mandatory: [['m'], ['o']] });
+  const s = state({ placements: { m: '2026b', o: '2026b' } });
+  assert.deepEqual(solve(w, s, { hold: ['m'] }).placements, { o: '2026a', m: '2026b' });
+  assert.deepEqual(solve(w, s, { hold: ['o'] }).placements, { m: '2026a', o: '2026b' });
+  const stuck = solve(w, s, { hold: ['m', 'o'] });
+  assert.equal(stuck.feasible, false);
+  assert.deepEqual(stuck.placements, s.placements);
+});
+
+test('hold is ignored without a usable placement', () => {
+  const w = world([course('m', 'x', 2), course('p', 'x', 2)], { mandatory: [['m']] });
+  assert.deepEqual(solve(w, state(), { hold: ['m', 'nothing'] }).placements, { m: '2026a' });
+  const done = state({ results: [passed('p')], placements: { p: '2026a' } });
+  assert.deepEqual(solve(w, done, { hold: ['p'] }).placements, { m: '2026a' });
+  const lost = state({ results: [failed('m', '2026a')], placements: { m: '2026a' } });
+  assert.deepEqual(solve(w, lost, { hold: ['m'] }).placements, { m: '2026b' });
+});
+
+test('earliestPlan passes hold through and cannot finish before a held course', () => {
+  const w = world([course('m', 'x', 2), course('o', 'x', 2)], { totalMin: 4, mandatory: [['m']] });
+  const s = state({ placements: { m: '2027a' } });
+  const options = { from: '2026a', latest: '2028b', weights: noWeights, hold: ['m'] };
+  const r = E.earliestPlan(w, s, options);
+  assert.equal(r.graduation, '2027a');
+  assert.equal(r.placements.m, '2027a');
+  assert.equal(E.earliestPlan(w, s, { ...options, latest: '2026b' }), null);
+  assert.equal(E.earliestPlan(w, s, { ...options, blocked: ['2027a'] }).graduation, '2026a');
+});
+
+test('solve matches brute force when the new fields are combined', () => {
+  let feasible = 0;
+  let infeasible = 0;
+  for (let seed = 1; seed <= 120; seed++) {
+    const { world: w, state: s, options } = extendedProblem(seed);
+    const best = bruteForce(w, s, options);
+    const found = E.solve(w, s, options);
+    assert.equal(found.feasible, best !== null, `seed ${seed}`);
+    if (!found.feasible) {
+      infeasible++;
+      continue;
+    }
+    feasible++;
+    assert.deepEqual(E.planIssues(w, found.state), [], `seed ${seed}`);
+    assert.ok(['meets', 'complete'].includes(E.assess(w, found.state).verdict), `seed ${seed}`);
+    assert.equal(compare(objective(w, s, options, found.placements), best), 0, `seed ${seed}`);
+  }
+  assert.ok(feasible > 30 && infeasible > 30, `${feasible} / ${infeasible}`);
+});
+
+test('solve handles a department-sized problem: about 110 courses over 8 terms', (t) => {
+  const { world: w, state: s, options } = realSizeProblem();
+  assert.ok(Object.keys(w.courses).length >= 110);
+  const timed = (label, run) => {
+    const start = performance.now();
+    const out = run();
+    const ms = performance.now() - start;
+    t.diagnostic(`${label}: ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 1000, `${label} ${ms} ms`);
+    return out;
+  };
+  const r = timed('solve', () => E.solve(w, s, options));
+  assert.equal(r.feasible, true);
+  assert.deepEqual(E.planIssues(w, r.state), []);
+  assert.equal(E.assess(w, r.state).verdict, 'meets');
+
+  const lost = Object.keys(r.placements).find((id) => r.placements[id] === '2025a' && id.startsWith('base'));
+  const after = E.afterFailing(w, r.state, lost);
+  const fixed = timed('repair', () => E.solve(w, after, { ...options, weights: { ...noWeights, stay: 1 } }));
+  assert.equal(fixed.feasible, true);
+  assert.deepEqual(E.planIssues(w, fixed.state), []);
+
+  const early = timed('earliestPlan (up to 12 terms)',
+    () => E.earliestPlan(w, s, { from: '2025a', latest: '2030b', weights: options.weights }));
+  assert.equal(early.graduation, '2028b');
+});
+
 /* ---------- デモデータ ---------- */
 
 const demo = { model: MODEL, courses: COURSES };
+const DEMO_STATE = DEMO.state;
 const stayOnly = { ...noWeights, stay: 1 };
 const thesisMoves = [
   { courseId: 'thesis1', from: '2027a', to: '2028a' },

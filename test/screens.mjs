@@ -1,4 +1,4 @@
-/* 作った index.html を実際のブラウザで操作して確かめる。Playwright が必要: npm run test:screens */
+/* 架空のデータで作った demo.html を実際のブラウザで操作して確かめる。Playwright が必要: npm run test:screens */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -6,7 +6,7 @@ import { execSync } from 'node:child_process';
 
 const require = createRequire(`${execSync('npm root -g').toString().trim()}/`);
 const { chromium } = require('playwright');
-const url = new URL('../index.html', import.meta.url).href;
+const url = new URL('../demo.html', import.meta.url).href;
 const ROUTES = ['home', 'progress', 'plan', 'plan/compare', 'plan/if', 'timetable', 'timetable/2027a', 'courses', 'courses/past', 'course/gen', 'course/mola', 'course/lab1', 'course/c-prac', 'teachers', 'teachers/class', 'teacher/t1', 'teacher/t5', 'questions', 'settings', 'settings/official', 'feedback', 'feedback/R-047', 'feedback/handbook', 'more', 'nope', 'course/toString', 'teacher/x'];
 
 const browser = await chromium.launch();
@@ -21,7 +21,7 @@ async function runCheck([name, viewport, run]) {
   page.setDefaultTimeout(30000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  const go = async r => { await page.goto(`${url}#${r}`); await page.waitForFunction(() => !document.body.innerText.includes('計算しています')); };
+  const go = async r => { await page.goto(`${url}#${r}`); await page.waitForFunction(() => !document.body.innerText.includes('計算しています…')); };
   const title = () => page.locator('.answer h1 span:last-child').innerText();
   try { await go('home'); await run({ page, go, title }); assert.deepEqual(errors, []); console.log(`ok   ${name}`); }
   catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}`); }
@@ -93,9 +93,9 @@ check('回答「含まない」を入れると判定が変わり、直した案�
 
 check('計画が空でも、根拠のない卒業時期を出さない', PC, async ({ page, go, title }) => {
   await go('home');
-  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-2') ?? 'null'); if (d) throw new Error('まだ保存されていないはず'); });
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-3-demo') ?? 'null'); if (d) throw new Error('まだ保存されていないはず'); });
   await go('timetable'); await page.click('[data-act=keep] >> nth=0');
-  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-2')); d.plan.placements = {}; localStorage.setItem('risyu-plan-2', JSON.stringify(d)); });
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('risyu-plan-3-demo')); d.plan.placements = {}; localStorage.setItem('risyu-plan-3-demo', JSON.stringify(d)); });
   await page.reload();
   for (const r of ['home', 'progress', 'plan', 'plan/if', 'plan/compare', 'timetable']) { await go(r); assert.ok(!/ままです|延びます|延びません|間に合います|登録できます/.test(await page.locator('#page').innerText()), r); }
   await go('plan/if'); await page.click('[data-act=cert] >> nth=0'); assert.match(await page.locator('#sheet').innerText(), /この案なら/); await page.keyboard.press('Escape');
@@ -113,10 +113,10 @@ check('別のタブの変更を引き継ぎ、入力途中の値は消えない'
   await go('settings'); await page.fill('#o-sel', '14'); await page.fill('#c-cap', '26'); await page.click('[data-act=cap]');
   assert.equal(await page.inputValue('#o-sel'), '14');
   const other = await page.context().newPage(); await other.goto(`${url}#settings`);
-  await other.click('details summary'); await other.fill('#m-name', '他学部A'); await other.fill('#m-credits', '2'); await other.fill('#m-basis', '窓口'); await other.click('[data-act=addManual]');
+  await other.click('summary:has-text("追加する")'); await other.fill('#m-name', '他学部A'); await other.fill('#m-credits', '2'); await other.fill('#m-basis', '窓口'); await other.click('[data-act=addManual]');
   await page.waitForFunction(() => document.querySelector('#manual').innerText.includes('他学部A'));
   await go('timetable'); await page.click('[data-act=keep] >> nth=0');
-  assert.ok(await page.evaluate(() => localStorage.getItem('risyu-plan-2').includes('他学部A')));
+  assert.ok(await page.evaluate(() => localStorage.getItem('risyu-plan-3-demo').includes('他学部A')));
 });
 
 check('キーボードと読み上げ：移動先に焦点が移り、消えた「元に戻す」は押せず、通知は開いた画面の手前に出る', PHONE, async ({ page, go }) => {
@@ -161,7 +161,7 @@ check('振り返りを記録すると、これからの時間の見込みが変�
 });
 
 check('手入力は文字のまま表示し、書き出して戻せる。壊れたファイルは断る', PC, async ({ page, go }) => {
-  await go('settings'); await page.click('details summary');
+  await go('settings'); await page.click('summary:has-text("追加する")');
   await page.fill('#m-name', '<img src=x onerror=alert(1)>'); await page.fill('#m-credits', '2'); await page.click('[data-act=addManual]');
   await page.locator('#toast', { hasText: '教務に確認した内容' }).waitFor();
   await page.fill('#m-basis', '窓口で確認'); await page.click('[data-act=addManual]');

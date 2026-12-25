@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "test:screens": "node build.js && node test/screens.mjs",
+    "test:screens": "node build.js && node build.js demo && node test/screens.mjs && node test/screens-biology.mjs",
     "build": "node build.js"
   }
 }

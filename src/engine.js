@@ -4,19 +4,24 @@
 /**
  * @typedef {string} TermId  '2026a'（前期） / '2026b'（後期）
  * @typedef {{ id:string, name:string, min:number, max?:number, ruleId:string }} Category
- * @typedef {{ totalMin:number, cap:number, categories:Category[], mandatory:string[][],
- *             thesis:{ courseIds:string[], minCredits:number, categoryIds?:string[] } }} Model
+ * @typedef {{ totalMin:number, cap:number, capYear?:number, categories:Category[], mandatory:string[][],
+ *             groups?:{id:string, name:string, categoryIds:string[], min:number, max?:number, ruleId:string}[],
+ *             exclusive?:string[][],
+ *             atLeast?:{id:string, name:string, courseIds:string[], minCredits:number, ruleId:string}[],
+ *             thesis:{ courseIds:string[], minCredits?:number, categoryIds?:string[],
+ *                      minByCategory?:Record<string, number>, minByGroup?:Record<string, number> } }} Model
  * @typedef {{ id:string, name:string, categoryId:string|null, credits:number, countsTowardCap?:boolean,
- *             halves:('a'|'b')[], slots:{day:number, period:number}[], prereqs?:string[], hours:number,
+ *             halves:('a'|'b')[], slots:{day:number, period:number, q?:1|2}[], year?:number,
+ *             prereqs?:string[], hours:number,
  *             interest:number, lottery?:boolean }} Course
  * @typedef {{ model:Model, courses:Record<string, Course> }} World
- * @typedef {{ entryYear:number, currentTerm:TermId,
+ * @typedef {{ entryYear:number, firstYear?:number, currentTerm:TermId,
  *             results:{courseId:string, term:TermId, outcome:'passed'|'failed'}[],
  *             placements:Record<string, TermId>, official:{credits:Record<string, number>}|null,
  *             manual:{id:string, name:string, credits:number, categoryId:string, posted?:boolean}[],
  *             reflections:Record<string, {hours:number}>, capOverride:Record<TermId, number> }} State
  * @typedef {{ terms:TermId[], weights:{interest:number, balance:number, days:number, stay?:number},
- *             locked?:TermId[], forced?:string[], exclude?:string[] }} SolveOptions
+ *             locked?:TermId[], forced?:string[], exclude?:string[], hold?:string[] }} SolveOptions
  */
 
 /* ---------- 学期 ---------- */
@@ -40,10 +45,20 @@ export function gradeLabel(term, entryYear) {
   return `${grade}年${term.endsWith('a') ? '前期' : '後期'}`;
 }
 
+/** その学期の年次。 @param {State} state @param {TermId} term */
+export function studyYear(state, term) {
+  return engYear(term) - (state.firstYear ?? state.entryYear) + 1;
+}
+
 /** @param {TermId} term @returns {{year:number, month:number}} */
 export function graduationMonth(term) {
   const year = Number(term.slice(0, 4));
   return term.endsWith('a') ? { year, month: 9 } : { year: year + 1, month: 3 };
+}
+
+// 年度。
+function engYear(term) {
+  return Number(term.slice(0, 4));
 }
 
 function engPrevTerm(term) {
@@ -98,9 +113,9 @@ function engDayBits(course) {
   return course.slots.reduce((m, s) => m | (1 << s.day), 0);
 }
 
-// 曜日5 x 時限5 を 25 ビットにする。
-function engSlotBits(course) {
-  return course.slots.reduce((m, s) => m | (1 << (s.day * 5 + s.period - 1)), 0);
+// クォーター q の時間割。曜日5 x 時限5 を 25 ビットにする。
+function engSlotBits(course, q) {
+  return course.slots.reduce((m, s) => (s.q && s.q !== q ? m : m | (1 << (s.day * 5 + s.period - 1))), 0);
 }
 
 function engBitCount(x) {
@@ -138,14 +153,55 @@ function engSpare(world, plan, passed) {
   return out;
 }
 
+// exclusive で2つ目以降になる科目 → 代わりに数える科目。ids は優先する順で、重複しない。
+function engExcluded(world, ids) {
+  const out = new Map();
+  const sets = world.model.exclusive ?? [];
+  const kept = [];
+  for (const id of sets.length ? ids : []) {
+    const rival = kept.find((k) => sets.some((set) => set.includes(k) && set.includes(id)));
+    if (rival === undefined) kept.push(id);
+    else out.set(id, rival);
+  }
+  return out;
+}
+
+// 合格済みどうしは、単位の大きいもの、次に id の順で数える。
+function engPassedOrder(world, passed) {
+  const credits = (id) => world.courses[id]?.credits ?? 0;
+  return [...passed].sort((x, y) => credits(y) - credits(x) || engCmp(x, y));
+}
+
+// 合格済みを先に、次に計画の順（早い学期、次に id）で数える。
+function engExcludedIn(world, plan, passed) {
+  return engExcluded(world,
+    engPassedOrder(world, passed).concat(plan.map(([id]) => id).filter((id) => !passed.has(id))));
+}
+
+// 複数の区分を合わせた group の、max で頭打ちにした単位。values は区分ごとの単位。
+function engGroupSum(group, values) {
+  const raw = engRound(group.categoryIds.reduce((sum, id) => sum + (values[id] ?? 0), 0));
+  return { raw, counted: Math.min(raw, group.max ?? Infinity) };
+}
+
+// group の max を超えて、卒業単位に数えない分。
+function engGroupOver(model, values) {
+  return (model.groups ?? []).reduce((sum, g) => {
+    const { raw, counted } = engGroupSum(g, values);
+    return sum + raw - counted;
+  }, 0);
+}
+
 /* ---------- 修得単位と公式値の突き合わせ ---------- */
 
 /** 合格した科目を1回ずつと、手入力のうち posted のものを数える。 @param {World} world @param {State} state */
 export function earnedByCategory(world, state) {
   const out = engZeroByCategory(world);
-  for (const id of engPassed(state)) {
+  const passed = engPassed(state);
+  const excluded = engExcluded(world, engPassedOrder(world, passed));
+  for (const id of passed) {
     const c = world.courses[id];
-    if (c && c.categoryId in out) out[c.categoryId] = engRound(out[c.categoryId] + c.credits);
+    if (c && !excluded.has(id) && c.categoryId in out) out[c.categoryId] = engRound(out[c.categoryId] + c.credits);
   }
   for (const m of state.manual) {
     if (m.posted && m.categoryId in out) out[m.categoryId] = engRound(out[m.categoryId] + m.credits);
@@ -169,9 +225,11 @@ export function mismatchCandidates(world, state) {
   const over = new Map(diffs.filter((r) => r.diff > 0).map((r) => [r.categoryId, r.diff]));
   const under = diffs.filter((r) => r.diff < 0);
   const found = [];
-  for (const courseId of engPassed(state)) {
+  const passed = engPassed(state);
+  const excluded = engExcluded(world, engPassedOrder(world, passed));
+  for (const courseId of passed) {
     const c = world.courses[courseId];
-    if (!c || !over.has(c.categoryId)) continue;
+    if (!c || excluded.has(courseId) || !over.has(c.categoryId)) continue;
     const d = over.get(c.categoryId);
     for (const u of under) {
       const afterFrom = engRound(d - c.credits);
@@ -233,6 +291,27 @@ export function termCredits(world, state, term) {
   return engRound(ids.reduce((sum, id) => sum + (world.courses[id] ? engCapCredits(world.courses[id]) : 0), 0));
 }
 
+// その年度で、今の計画より前に登録した分。今の学期に落とした科目を含む。
+function engYearUsed(world, state, year) {
+  const past = new Set(state.results
+    .filter((r) => r.term < state.currentTerm && engYear(r.term) === year)
+    .map((r) => `${r.term} ${r.courseId}`));
+  const ids = [...past].map((key) => key.slice(key.indexOf(' ') + 1));
+  if (engYear(state.currentTerm) === year) ids.push(...engFailedNow(state));
+  return ids.reduce((sum, id) => sum + (world.courses[id] ? engCapCredits(world.courses[id]) : 0), 0);
+}
+
+/** その年度に登録する、CAP に数える単位。 @param {World} world @param {State} state @param {number} year */
+export function yearCredits(world, state, year) {
+  return engRound(engPlan(world, state)
+    .filter(([, t]) => engYear(t) === year)
+    .reduce((sum, [id]) => sum + engCapCredits(world.courses[id]), engYearUsed(world, state, year)));
+}
+
+function engYearCapOf(world, state, year) {
+  return world.model.capYear === undefined ? Infinity : state.capOverride[year] ?? world.model.capYear;
+}
+
 /** 授業のある曜日の数。 */
 export function termDays(world, state, term) {
   return engBitCount(engTermIds(world, state, term).reduce((m, id) => m | engDayBits(world.courses[id]), 0));
@@ -240,25 +319,36 @@ export function termDays(world, state, term) {
 
 /* ---------- 計画の問題 ---------- */
 
-const engIssueOrder = ['conflict', 'cap', 'notOffered', 'prereq', 'repeat', 'thesis'];
+const engIssueOrder = ['conflict', 'cap', 'capYear', 'notOffered', 'tooEarly', 'prereq', 'repeat', 'exclusive', 'thesis'];
 
-/** term が始まる前の単位の見込み。卒業研究の着手条件はこの数え方で判定する。 @param {World} world @param {State} state */
-export function creditsBeforeTerm(world, state, term) {
-  const { thesis, categories } = world.model;
+// term が始まる前の区分ごとの単位。区分の max で頭打ちにし、数えない科目は除く。
+function engCountsBefore(world, state, term) {
   const passed = engPassed(state);
   const plan = engPlan(world, state);
   const spare = engSpare(world, plan, passed);
-  const before = plan.filter(([id, t]) => t < term && !passed.has(id) && !spare.has(id));
+  const excluded = engExcludedIn(world, plan, passed);
+  const before = plan.filter(([id, t]) => t < term && !passed.has(id) && !spare.has(id) && !excluded.has(id));
   const basis = engBasis(world, state);
   const manual = engManual(world, state);
-  let credits = 0;
-  for (const cat of categories) {
-    if (thesis.categoryIds && !thesis.categoryIds.includes(cat.id)) continue;
+  const out = {};
+  for (const cat of world.model.categories) {
     let sum = basis[cat.id] + manual[cat.id];
     for (const [id] of before) if (world.courses[id].categoryId === cat.id) sum += world.courses[id].credits;
-    credits += Math.min(sum, cat.max ?? Infinity);
+    out[cat.id] = Math.min(sum, cat.max ?? Infinity);
   }
-  return engRound(credits);
+  return out;
+}
+
+// 着手条件の合計に数える単位。
+function engThesisCredits(world, counts) {
+  const only = world.model.thesis.categoryIds;
+  const used = Object.fromEntries(Object.entries(counts).filter(([id]) => !only || only.includes(id)));
+  return engRound(Object.values(used).reduce((a, b) => a + b, 0) - engGroupOver(world.model, used));
+}
+
+/** term が始まる前の単位の見込み。卒業研究の着手条件はこの数え方で判定する。 @param {World} world @param {State} state */
+export function creditsBeforeTerm(world, state, term) {
+  return engThesisCredits(world, engCountsBefore(world, state, term));
 }
 
 // 卒業研究の着手条件。満たしていれば null。
@@ -269,13 +359,25 @@ function engThesisIssue(world, state, plan, passed) {
   if (starts.length === 0) return null;
   const term = starts.sort()[0];
   const before = plan.filter(([, t]) => t < term);
-  const credits = creditsBeforeTerm(world, state, term);
+  const counts = engCountsBefore(world, state, term);
+  const credits = engThesisCredits(world, counts);
+  const minCredits = thesis.minCredits ?? 0;
+  const groupCredits = (groupId) => {
+    const group = world.model.groups?.find((g) => g.id === groupId);
+    return group ? engGroupSum(group, counts).counted : 0;
+  };
+  const shortfalls = [
+    ...Object.entries(thesis.minByCategory ?? {})
+      .map(([categoryId, min]) => ({ categoryId, credits: engRound(counts[categoryId] ?? 0), min })),
+    ...Object.entries(thesis.minByGroup ?? {})
+      .map(([groupId, min]) => ({ groupId, credits: groupCredits(groupId), min })),
+  ].filter((x) => x.credits < x.min);
   const done = new Set([...passed, ...before.map(([id]) => id)]);
   const missing = mandatory
     .filter((g) => !g.every((id) => thesis.courseIds.includes(id)) && !g.some((id) => done.has(id)))
     .map((g) => g.slice());
-  if (credits >= thesis.minCredits && missing.length === 0) return null;
-  return { kind: 'thesis', term, credits, minCredits: thesis.minCredits, missing };
+  if (credits >= minCredits && missing.length === 0 && shortfalls.length === 0) return null;
+  return { kind: 'thesis', term, credits, minCredits, missing, shortfalls };
 }
 
 /** @param {World} world @param {State} state @returns {object[]} 学期順 */
@@ -294,17 +396,22 @@ export function planIssues(world, state) {
 
   for (const term of [...new Set(plan.map(([, t]) => t))]) {
     const ids = plan.filter(([, t]) => t === term).map(([id]) => id);
+    // 曜限ごとに、前半と後半で授業がある科目。
     const cells = new Map();
     for (const id of ids) {
       for (const s of world.courses[id].slots) {
         const key = s.day * 10 + s.period;
-        if (!cells.has(key)) cells.set(key, new Set());
-        cells.get(key).add(id);
+        if (!cells.has(key)) cells.set(key, [new Set(), new Set()]);
+        for (const q of s.q ? [s.q] : [1, 2]) cells.get(key)[q - 1].add(id);
       }
     }
-    for (const [key, set] of cells) {
-      if (set.size > 1) {
-        issues.push({ kind: 'conflict', term, day: Math.floor(key / 10), period: key % 10, courseIds: [...set].sort() });
+    for (const [key, sets] of cells) {
+      const [first, second] = sets.map((set) => [...set].sort());
+      const same = first.length === second.length && first.every((id, n) => id === second[n]);
+      for (const [courseIds, quarters] of same ? [[first, [1, 2]]] : [[first, [1]], [second, [2]]]) {
+        if (courseIds.length > 1) {
+          issues.push({ kind: 'conflict', term, day: Math.floor(key / 10), period: key % 10, quarters, courseIds });
+        }
       }
     }
     const credits = termCredits(world, state, term);
@@ -312,13 +419,25 @@ export function planIssues(world, state) {
     if (credits > cap) issues.push({ kind: 'cap', term, credits, cap });
   }
 
+  // 年度の上限は、その年度で計画のある最後の学期に出す（plan は学期順）。
+  for (const [year, term] of new Map(plan.map(([, t]) => [engYear(t), t]))) {
+    const credits = yearCredits(world, state, year);
+    const cap = engYearCapOf(world, state, year);
+    if (credits > cap) issues.push({ kind: 'capYear', term, year, credits, cap });
+  }
+
+  const excluded = engExcludedIn(world, plan, passed);
   for (const [courseId, term] of plan) {
     const c = world.courses[courseId];
     if (!c.halves.includes(term.slice(4))) issues.push({ kind: 'notOffered', term, courseId });
+    if (c.year > studyYear(state, term)) issues.push({ kind: 'tooEarly', term, courseId, year: c.year });
     const missing = (c.prereqs ?? []).filter(
       (p) => !passed.has(p) && !plan.some(([id, t]) => id === p && t < term));
     if (missing.length) issues.push({ kind: 'prereq', term, courseId, missing });
     if (passed.has(courseId)) issues.push({ kind: 'repeat', term, courseId });
+    else if (excluded.has(courseId)) {
+      issues.push({ kind: 'exclusive', term, courseId, with: excluded.get(courseId) });
+    }
   }
 
   const thesis = engThesisIssue(world, state, plan, passed);
@@ -327,6 +446,7 @@ export function planIssues(world, state) {
   return issues.sort((x, y) => engCmp(x.term, y.term)
     || engIssueOrder.indexOf(x.kind) - engIssueOrder.indexOf(y.kind)
     || (x.day ?? 0) - (y.day ?? 0) || (x.period ?? 0) - (y.period ?? 0)
+    || (x.quarters?.[0] ?? 0) - (y.quarters?.[0] ?? 0)
     || engCmp(x.courseId ?? '', y.courseId ?? ''));
 }
 
@@ -339,10 +459,12 @@ export function progress(world, state) {
   const basis = engBasis(world, state);
   const manual = engManual(world, state);
   const spare = engSpare(world, plan, passed);
+  const excluded = engExcludedIn(world, plan, passed);
   const rows = world.model.categories.map((cat) => {
     const earned = basis[cat.id];
     const planned = engRound(plan
-      .filter(([id]) => !passed.has(id) && !spare.has(id) && world.courses[id].categoryId === cat.id)
+      .filter(([id]) => !passed.has(id) && !spare.has(id) && !excluded.has(id)
+        && world.courses[id].categoryId === cat.id)
       .reduce((sum, [id]) => sum + world.courses[id].credits, 0));
     const counted = engRound(Math.min(earned + manual[cat.id] + planned, cat.max ?? Infinity));
     const short = engRound(Math.max(0, cat.min - counted));
@@ -350,18 +472,31 @@ export function progress(world, state) {
     return { categoryId: cat.id, min: cat.min, max: cat.max, earned, manual: manual[cat.id], planned, counted, short, status };
   });
   const add = (key) => engRound(rows.reduce((sum, r) => sum + r[key], 0));
-  const counted = add('counted');
+  const values = Object.fromEntries(rows.map((r) => [r.categoryId, r.counted]));
+  const groups = (world.model.groups ?? []).map((g) => {
+    const sum = engGroupSum(g, values);
+    const short = engRound(Math.max(0, g.min - sum.counted));
+    return { groupId: g.id, min: g.min, max: g.max, counted: sum.counted, raw: sum.raw, short };
+  });
+  const counted = engRound(add('counted') - engGroupOver(world.model, values));
   const total = {
     earned: add('earned'), manual: add('manual'), planned: add('planned'), counted,
     min: world.model.totalMin, short: engRound(Math.max(0, world.model.totalMin - counted)),
   };
   const have = new Set([...passed, ...plan.map(([id]) => id)]);
   const missingMandatory = world.model.mandatory.filter((g) => !g.some((id) => have.has(id))).map((g) => g.slice());
-  return { basis: state.official ? 'official' : 'own', rows, total, missingMandatory };
+  const atLeast = (world.model.atLeast ?? []).map(({ id, courseIds, minCredits }) => {
+    const credits = engRound([...new Set(courseIds)]
+      .filter((c) => have.has(c) && world.courses[c] && !spare.has(c) && !excluded.has(c))
+      .reduce((sum, c) => sum + world.courses[c].credits, 0));
+    return { id, minCredits, credits, short: engRound(Math.max(0, minCredits - credits)) };
+  });
+  return { basis: state.official ? 'official' : 'own', rows, groups, atLeast, total, missingMandatory };
 }
 
 function engIsShort(p) {
-  return p.total.short > 0 || p.missingMandatory.length > 0 || p.rows.some((r) => r.short > 0);
+  return p.total.short > 0 || p.missingMandatory.length > 0
+    || [p.rows, p.groups, p.atLeast].some((list) => list.some((r) => r.short > 0));
 }
 
 /** mismatches は reconcile の結果。 @param {World} world @param {State} state */
@@ -414,6 +549,8 @@ export function planMetrics(world, state) {
 const engEvalBudget = 80000;
 // 科目数がこれ以下なら「小さい問題」として念入りに（2科目ずつも）探す。
 const engSmallCourses = 12;
+// 科目数がこれより多いと、空から積むだけでは必修が後ろに残るので、探し始めの形を変える。
+const engLargeCourses = 60;
 
 // 探索用に、科目を番号と数値の配列にまとめる。
 function engModel(world, state, options, movableTerms, fixed) {
@@ -424,14 +561,22 @@ function engModel(world, state, options, movableTerms, fixed) {
   const forced = new Set(options.forced ?? []);
   const terms = [...new Set([...movableTerms, ...fixed.map(([, t]) => t)])].sort();
   const movable = terms.map((t) => movableTerms.includes(t));
+  const years = [...new Set(terms.map(engYear))];
+  const yearBase = years.map((y) => engYearUsed(world, state, y));
+  const yearCap = years.map((y) => engYearCapOf(world, state, y));
+  const yearOf = terms.map((t) => years.indexOf(engYear(t)));
+  // 過去の分だけで年度の上限を超えた年度には、何も入れられない。
   const fits = (id, t) => movable[t] && courses[id].halves.includes(terms[t].slice(4))
-    && !(terms[t] === state.currentTerm && failedNow.has(id));
+    && !(terms[t] === state.currentTerm && failedNow.has(id))
+    && !(courses[id].year > studyYear(state, terms[t])) && yearBase[yearOf[t]] <= yearCap[yearOf[t]];
+  const sets = model.exclusive ?? [];
+  const rivals = (id) => sets.filter((set) => set.includes(id)).flat().filter((other) => other !== id);
   const planned = (id) => state.placements[id] >= state.currentTerm;
 
   const fixedAt = new Map(fixed.filter(([id, t]) => courses[id]
     && !(t === state.currentTerm && failedNow.has(id))).map(([id, t]) => [id, terms.indexOf(t)]));
   let open = Object.keys(courses).sort().filter((id) => !passed.has(id) && !fixedAt.has(id)
-    && !exclude.has(id) && terms.some((_, t) => fits(id, t)));
+    && !exclude.has(id) && !rivals(id).some((other) => passed.has(other)) && terms.some((_, t) => fits(id, t)));
   // 先修科目がどうやっても取れない科目は、候補から外す（連鎖するので繰り返す）。
   for (let size = -1; size !== open.length;) {
     size = open.length;
@@ -441,14 +586,19 @@ function engModel(world, state, options, movableTerms, fixed) {
   // どの区分にも数えない科目は、指定・必修・計画済み・先修のどれかでなければ入れる理由がない。
   const catIndex = new Map(model.categories.map((c, i) => [c.id, i]));
   const required = new Set([...model.mandatory.flat(), ...model.thesis.courseIds]);
+  const atLeast = model.atLeast ?? [];
+  const listed = new Set(atLeast.flatMap((a) => a.courseIds));
   const useful = new Set(open.filter((id) => catIndex.has(courses[id].categoryId)
-    || forced.has(id) || required.has(id) || planned(id)));
+    || forced.has(id) || required.has(id) || planned(id) || listed.has(id)));
   for (const id of useful) for (const p of courses[id].prereqs ?? []) if (open.includes(p)) useful.add(p);
   open = open.filter((id) => useful.has(id));
 
   const ids = [...fixedAt.keys(), ...open];
   const index = new Map(ids.map((id, i) => [id, i]));
   const factor = calibration(world, state).factor;
+  const fixedPlan = [...fixedAt].map(([id, t]) => [id, terms[t]])
+    .sort((x, y) => engCmp(x[1], y[1]) || engCmp(x[0], y[0]));
+  const excluded = engExcludedIn(world, fixedPlan, passed);
   const items = ids.map((id) => {
     const c = courses[id];
     const pre = (c.prereqs ?? []).filter((p) => !passed.has(p)).map((p) => index.get(p) ?? -1);
@@ -458,8 +608,12 @@ function engModel(world, state, options, movableTerms, fixed) {
       credits: c.credits,
       capCredits: engCapCredits(c),
       cat: catIndex.get(c.categoryId) ?? -1,
-      counts: !passed.has(id),
-      slots: engSlotBits(c),
+      counts: !passed.has(id) && !excluded.has(id),
+      slots1: engSlotBits(c, 1),
+      slots2: engSlotBits(c, 2),
+      rivals: rivals(id).map((other) => index.get(other)).filter((i) => i !== undefined),
+      atLeast: passed.has(id) || excluded.has(id) ? []
+        : atLeast.map((_, k) => k).filter((k) => atLeast[k].courseIds.includes(id)),
       days: engDayBits(c),
       hours: state.reflections[id] ? state.reflections[id].hours : c.hours * factor,
       interest: c.interest,
@@ -476,6 +630,18 @@ function engModel(world, state, options, movableTerms, fixed) {
   const cats = model.categories.map((c) => ({
     base: basis[c.id] + manual[c.id], min: c.min, max: c.max ?? Infinity,
     thesis: model.thesis.categoryIds?.includes(c.id) ?? true,
+    thesisMin: model.thesis.minByCategory?.[c.id] ?? 0,
+  }));
+  const unions = (model.groups ?? []).map((g) => ({
+    min: g.min, max: g.max ?? Infinity, thesisMin: model.thesis.minByGroup?.[g.id] ?? 0,
+    cats: g.categoryIds.map((id) => catIndex.get(id)).filter((c) => c !== undefined),
+  }));
+  const passedExcluded = engExcluded(world, engPassedOrder(world, passed));
+  const lists = atLeast.map((a) => ({
+    min: a.minCredits,
+    base: [...new Set(a.courseIds)]
+      .filter((id) => passed.has(id) && courses[id] && !passedExcluded.has(id))
+      .reduce((sum, id) => sum + courses[id].credits, 0),
   }));
   const groups = model.mandatory.map((g) => ({
     passed: g.filter((id) => passed.has(id)).length,
@@ -485,7 +651,7 @@ function engModel(world, state, options, movableTerms, fixed) {
   }));
   const failed = [...failedNow].filter((id) => courses[id]).map((id) => courses[id]);
   const failedCap = failed.reduce((s, c) => s + engCapCredits(c), 0);
-  const failedSlots = failed.reduce((m, c) => m | engSlotBits(c), 0);
+  const failedSlots = [1, 2].map((q) => failed.reduce((m, c) => m | engSlotBits(c, q), 0));
   // 今の計画での学期番号。未計画は -1、対象外の学期にある場合は -2。
   const current = items.map((it) => {
     if (!planned(it.id)) return -1;
@@ -494,13 +660,13 @@ function engModel(world, state, options, movableTerms, fixed) {
   });
 
   return {
-    terms, movable, items, cats, groups, current,
+    terms, movable, items, cats, unions, lists, groups, current, yearOf, yearBase, yearCap,
     movableCount: Math.max(1, movableTerms.length),
     cap: terms.map((t) => engCapOf(world, state, t)),
     baseCap: terms.map((t) => (t === state.currentTerm ? failedCap : 0)),
-    baseSlots: terms.map((t) => (t === state.currentTerm ? failedSlots : 0)),
+    baseSlots: failedSlots.map((bits) => terms.map((t) => (t === state.currentTerm ? bits : 0))),
     totalMin: model.totalMin,
-    thesisMin: model.thesis.minCredits,
+    thesisMin: model.thesis.minCredits ?? 0,
     thesisDone: model.thesis.courseIds.some((id) => passed.has(id)),
     weights: options.weights,
     missingForced: [...forced].filter((id) => !index.has(id)).length,
@@ -525,26 +691,46 @@ function engImpossible(m) {
   const groupAt = (g) => g.members.reduce((a, i) => Math.min(a, earliest[i]), Infinity);
   if (open.some((g) => groupAt(g) === Infinity)) return true;
 
-  const reach = cats.map((c) => c.base);
-  items.forEach((it, i) => {
-    if (it.cat >= 0 && it.counts && earliest[i] !== Infinity) reach[it.cat] += it.credits;
-  });
-  const best = reach.map((v, c) => Math.min(v, cats[c].max));
-  if (best.some((v, c) => v < cats[c].min) || best.reduce((a, b) => a + b, 0) < m.totalMin) return true;
+  // 区分ごとの上限つきの単位から、group の上限を超える分を引いた合計。
+  const overOf = (values, u) => Math.max(0, u.cats.reduce((s, c) => s + values[c], 0) - u.max);
+  const totalOf = (values) => values.reduce((a, b) => a + b, 0) - m.unions.reduce((a, u) => a + overOf(values, u), 0);
+  const unionOf = (values, u) => Math.min(u.cats.reduce((s, c) => s + values[c], 0), u.max);
+  // 学期 s より前に取れる科目をすべて取ったときの、区分ごとの単位。
+  const reachBy = (s) => {
+    const reach = cats.map((c) => c.base);
+    items.forEach((it, i) => { if (it.cat >= 0 && it.counts && earliest[i] < s) reach[it.cat] += it.credits; });
+    return reach.map((v, c) => Math.min(v, cats[c].max));
+  };
+  const best = reachBy(Infinity);
+  if (best.some((v, c) => v < cats[c].min) || totalOf(best) < m.totalMin) return true;
+  if (m.unions.some((u) => unionOf(best, u) < u.min)) return true;
+  if (m.lists.some((list, k) => list.min > items.reduce((sum, it, i) => sum
+    + (it.atLeast.includes(k) && earliest[i] !== Infinity ? it.credits : 0), list.base))) return true;
 
   const have = cats.map((c) => Math.min(c.base, c.max));
-  const now = have.reduce((a, b) => a + b, 0);
-  const need = Math.max(m.totalMin - now, cats.reduce((s, c, i) => s + Math.max(0, c.min - have[i]), 0));
+  const now = totalOf(have);
+  // 足りない分を埋めるのに、少なくとも要る単位。
+  const lacks = cats.map((c, i) => Math.max(0, c.min - have[i]));
+  const grouped = new Set(m.unions.flatMap((u) => u.cats));
+  const lack = m.unions.reduce((a, u) => a + Math.max(u.min - unionOf(have, u), u.cats.reduce((b, c) => b + lacks[c], 0)),
+    lacks.reduce((a, v, c) => a + (grouped.has(c) ? 0 : v), 0));
+  const need = Math.max(m.totalMin - now, lack);
   const fixedLoad = (t) => items.reduce((s, it) => s + (it.fixedTerm === t ? it.capCredits : 0), m.baseCap[t]);
   const room = terms.map((_, t) => (m.movable[t] ? Math.max(0, m.cap[t] - fixedLoad(t)) : 0));
+  // 学期 s より前に登録できる単位。年度の上限も見る。
+  const yearRoom = m.yearCap.map((cap, y) => Math.max(0, cap - items.reduce(
+    (sum, it) => sum + (it.fixedTerm >= 0 && m.yearOf[it.fixedTerm] === y ? it.capCredits : 0), m.yearBase[y])));
+  const roomBy = (s) => yearRoom.reduce((a, limit, y) => a + Math.min(limit,
+    room.reduce((b, v, t) => b + (t < s && m.yearOf[t] === y ? v : 0), 0)), 0);
   const free = items.reduce((s, it) => s + (it.capCredits === 0 || it.fixedTerm >= 0 ? it.credits : 0), 0);
-  if (need > room.reduce((a, b) => a + b, 0) + free) return true;
+  if (need > roomBy(terms.length) + free) return true;
 
   if (m.thesisDone || !open.some((g) => g.thesis)) return false;
   const others = open.filter((g) => !g.thesis).reduce((a, g) => Math.max(a, groupAt(g)), -1);
   return !terms.some((_, s) => {
-    const byThen = now + free + room.slice(0, s).reduce((a, b) => a + b, 0);
-    return s > others && byThen >= m.thesisMin
+    const reach = reachBy(s);
+    return s > others && now + free + roomBy(s) >= m.thesisMin
+      && reach.every((v, c) => v >= cats[c].thesisMin) && m.unions.every((u) => unionOf(reach, u) >= u.thesisMin)
       && open.filter((g) => g.thesis).every((g) => g.members.some((i) => earliest[i] <= s));
   });
 }
@@ -587,13 +773,16 @@ class engSearcher {
     this.weight = fixedQ((it) => (it.elective ? it.credits : 0));
     this.capCredits = Float64Array.from(items, (it) => it.capCredits);
     this.cat = ints((it) => (it.counts ? it.cat : -1));
-    this.slotBits = ints((it) => it.slots);
+    this.slotBits1 = ints((it) => it.slots1);
+    this.slotBits2 = ints((it) => it.slots2);
     this.dayBits = ints((it) => it.days);
     this.thesis = ints((it) => Number(it.thesis));
     this.forced = ints((it) => Number(it.forced));
     this.current = Int32Array.from(m.current);
     this.allowed = items.map((it) => it.terms);
     this.pre = items.map((it) => it.pre);
+    this.rivals = items.map((it) => it.rivals);
+    this.listsOf = items.map((it) => it.atLeast);
     this.withPre = items.map((_, i) => i).filter((i) => items[i].pre.length);
     this.thesisItems = items.map((_, i) => i).filter((i) => items[i].thesis);
     this.cap = Float64Array.from(m.cap);
@@ -601,6 +790,15 @@ class engSearcher {
     this.catMin = Float64Array.from(cats, (c) => c.min * engScale);
     this.catMax = Float64Array.from(cats, (c) => c.max * engScale);
     this.catThesis = Int32Array.from(cats, (c) => Number(c.thesis));
+    this.catThesisMin = Float64Array.from(cats, (c) => c.thesisMin * engScale);
+    this.catValue = new Float64Array(C); // 区分の max で頭打ちにした単位の作業用
+    this.unionCats = m.unions.map((u) => u.cats);
+    this.unionMin = Float64Array.from(m.unions, (u) => u.min * engScale);
+    this.unionMax = Float64Array.from(m.unions, (u) => u.max * engScale);
+    this.unionThesisMin = Float64Array.from(m.unions, (u) => u.thesisMin * engScale);
+    this.listMin = Float64Array.from(m.lists, (l) => l.min * engScale);
+    this.listSum = Float64Array.from(m.lists, (l) => Math.round(l.base * engScale));
+    this.listSpare = new Float64Array(m.lists.length);
     // 余りが出うる「この中から1つ」のグループ。members は id 順。
     this.oneOf = groups.filter((g) => g.oneOf && g.members.length > (g.passed ? 0 : 1));
     this.spare = new Int32Array(N); // 余りの科目の番号。先頭の spareCount 個が有効
@@ -614,8 +812,12 @@ class engSearcher {
 
     // 配置と、その集計。
     this.at = new Int32Array(N).fill(-1);
-    this.slots = Int32Array.from(m.baseSlots);
+    this.slots1 = Int32Array.from(m.baseSlots[0]);
+    this.slots2 = Int32Array.from(m.baseSlots[1]);
     this.load = Float64Array.from(m.baseCap);
+    this.yearOf = Int32Array.from(m.yearOf);
+    this.yearLoad = Float64Array.from(m.yearBase);
+    this.yearCap = Float64Array.from(m.yearCap);
     this.catSum = Float64Array.from(this.catBase);
     this.catTerm = new Float64Array(C * T);
     this.termHoursQ = new Float64Array(T);
@@ -668,6 +870,8 @@ class engSearcher {
       if (t >= 0) this.catTerm[cat * T + t] += this.credits[i];
     }
     if (step) {
+      const lists = this.listsOf[i];
+      for (let k = 0; k < lists.length; k++) this.listSum[lists[k]] += step * this.credits[i];
       sum[4] += step * this.liking[i];
       sum[5] += step * this.weight[i];
       const groups = this.groupsOf[i];
@@ -683,9 +887,15 @@ class engSearcher {
 
   // 学期 t の時間割・単位・時間・通学日に、科目 i を足す（sign=1）か引く（sign=-1）。
   shift(i, t, sign) {
-    if (sign > 0) this.slots[t] |= this.slotBits[i];
-    else this.slots[t] &= ~this.slotBits[i];
+    if (sign > 0) {
+      this.slots1[t] |= this.slotBits1[i];
+      this.slots2[t] |= this.slotBits2[i];
+    } else {
+      this.slots1[t] &= ~this.slotBits1[i];
+      this.slots2[t] &= ~this.slotBits2[i];
+    }
     this.load[t] += sign * this.capCredits[i];
+    this.yearLoad[this.yearOf[t]] += sign * this.capCredits[i];
     this.termHoursQ[t] += sign * this.hours[i];
     for (let bits = this.dayBits[i], d = 0; bits; bits >>= 1, d++) {
       if (!(bits & 1)) continue;
@@ -698,9 +908,20 @@ class engSearcher {
   }
 
   fits(i, t) {
+    if (this.banned[i] || (this.slots1[t] & this.slotBits1[i]) || (this.slots2[t] & this.slotBits2[i])) return false;
     const capCredits = this.capCredits[i];
-    return !this.banned[i] && !(this.slots[t] & this.slotBits[i])
-      && !(capCredits && this.load[t] + capCredits > this.cap[t]);
+    if (capCredits) {
+      const y = this.yearOf[t];
+      if (this.load[t] + capCredits > this.cap[t] || this.yearLoad[y] + capCredits > this.yearCap[y]) return false;
+    }
+    const rivals = this.rivals[i];
+    for (let n = 0; n < rivals.length; n++) if (this.at[rivals[n]] >= 0) return false;
+    return true;
+  }
+
+  // 科目 i と j の時間割が重なる。
+  clash(i, j) {
+    return (this.slotBits1[i] & this.slotBits1[j]) | (this.slotBits2[i] & this.slotBits2[j]);
   }
 
   put(i, t) {
@@ -715,6 +936,7 @@ class engSearcher {
     const { at, cat, isSpare, spare, spareSum } = this;
     for (let n = 0; n < this.spareCount; n++) isSpare[spare[n]] = 0;
     spareSum.fill(0);
+    this.listSpare.fill(0);
     let count = 0;
     for (let g = 0; g < this.oneOf.length; g++) {
       const { members, passed } = this.oneOf[g];
@@ -725,10 +947,12 @@ class engSearcher {
       }
       for (let n = 0; n < members.length; n++) {
         const i = members[n];
-        if (i === kept || at[i] < 0 || cat[i] < 0 || isSpare[i]) continue;
+        const lists = this.listsOf[i];
+        if (i === kept || at[i] < 0 || (cat[i] < 0 && lists.length === 0) || isSpare[i]) continue;
         isSpare[i] = 1;
         spare[count++] = i;
-        spareSum[cat[i]] += this.credits[i];
+        if (cat[i] >= 0) spareSum[cat[i]] += this.credits[i];
+        for (let k = 0; k < lists.length; k++) this.listSpare[lists[k]] += this.credits[i];
       }
     }
     this.spareCount = count;
@@ -736,14 +960,24 @@ class engSearcher {
 
   // 条件の不足。0 なら要件も計画も満たしている。
   penalty() {
-    const { at, taken, catSum, sum, T, C, G } = this;
+    const { at, taken, catSum, catValue, sum, T, C, G } = this;
     this.markSpare();
     let counted = 0;
     let short = 0;
     for (let c = 0; c < C; c++) {
       const v = Math.min(catSum[c] - this.spareSum[c], this.catMax[c]);
+      catValue[c] = v;
       counted += v;
       if (v < this.catMin[c]) short += this.catMin[c] - v;
+    }
+    for (let u = 0; u < this.unionCats.length; u++) {
+      const raw = this.unionRaw(u, false);
+      const v = Math.min(raw, this.unionMax[u]);
+      counted -= raw - v;
+      if (v < this.unionMin[u]) short += this.unionMin[u] - v;
+    }
+    for (let k = 0; k < this.listMin.length; k++) {
+      short += Math.max(0, this.listMin[k] - (this.listSum[k] - this.listSpare[k]));
     }
     short += Math.max(0, this.totalMin * engScale - counted);
     let missing = sum[7];
@@ -776,18 +1010,33 @@ class engSearcher {
       }
       let before = 0;
       for (let c = 0; c < C; c++) {
-        if (!this.catThesis[c]) continue;
         let v = this.catBase[c];
         for (let t = 0; t < start; t++) v += this.catTerm[c * T + t];
         for (let n = 0; n < this.spareCount; n++) {
           const i = this.spare[n];
           if (this.cat[i] === c && at[i] < start) v -= this.credits[i];
         }
-        before += Math.min(v, this.catMax[c]);
+        v = Math.min(v, this.catMax[c]);
+        catValue[c] = v;
+        if (this.catThesis[c]) before += v;
+        if (v < this.catThesisMin[c]) deficit += this.catThesisMin[c] - v;
       }
-      deficit = Math.max(0, this.thesisMin * engScale - before);
+      for (let u = 0; u < this.unionCats.length; u++) {
+        before -= Math.max(0, this.unionRaw(u, true) - this.unionMax[u]);
+        const v = Math.min(this.unionRaw(u, false), this.unionMax[u]);
+        if (v < this.unionThesisMin[u]) deficit += this.unionThesisMin[u] - v;
+      }
+      deficit += Math.max(0, this.thesisMin * engScale - before);
     }
     return 100 * missing + 30 * unmet + 20 * early + (10 * short + 3 * deficit) / engScale;
+  }
+
+  // group に入る区分の catValue の合計。thesisOnly なら着手条件の合計に数える区分だけ。
+  unionRaw(u, thesisOnly) {
+    const cats = this.unionCats[u];
+    let raw = 0;
+    for (let n = 0; n < cats.length; n++) if (!thesisOnly || this.catThesis[cats[n]]) raw += this.catValue[cats[n]];
+    return raw;
   }
 
   // 「1つでよい必修」の取りすぎ。
@@ -916,7 +1165,7 @@ class engSearcher {
         const terms = this.allowed[j];
         for (let k = 0; k < terms.length; k++) {
           // 別の区分どうしは、空いた学期に入れる置き換えだけを試す。
-          if (terms[k] !== at[i] && cat[i] !== cat[j]) continue;
+          if (terms[k] !== at[i] && cat[i] !== cat[j] && !this.frees(i, j, terms[k])) continue;
           if (this.try2(i, -1, j, terms[k])) { moved = true; break; }
         }
       }
@@ -924,9 +1173,15 @@ class engSearcher {
     return moved;
   }
 
+  // i を外すと、別の学期でも j が入るようになりうる（年度の上限、exclusive）。
+  frees(i, j, t) {
+    const y = this.yearOf[t];
+    return (this.yearCap[y] !== Infinity && this.yearOf[this.at[i]] === y) || this.rivals[j].includes(i);
+  }
+
   // i を別の学期へどかして、空いた学期に j を入れる。または i と j の学期を入れ替える。
   shuffle() {
-    const { order, held, at, cat, slotBits, allowed } = this;
+    const { order, held, at, cat, allowed } = this;
     for (let n = 0; n < order.length; n++) {
       const i = order[n];
       const home = at[i];
@@ -935,7 +1190,7 @@ class engSearcher {
         const j = order[o];
         if (i === j || held[j]) continue;
         // 区分も時間割も重ならない組は、動かしても効果が薄い。
-        if (cat[i] !== cat[j] && !(slotBits[i] & slotBits[j])) continue;
+        if (cat[i] !== cat[j] && !this.clash(i, j)) continue;
         const there = at[j];
         if (there >= 0) {
           if (there !== home && allowed[i].includes(there) && allowed[j].includes(home)
@@ -973,11 +1228,47 @@ class engSearcher {
     return false;
   }
 
+  // 外した科目を、不足がいちばん小さくなる学期へ戻す。減らなければ外したままにする。
+  refill(i) {
+    let best = -1;
+    let low = this.penalty();
+    for (const t of this.allowed[i]) {
+      if (!this.put(i, t)) continue;
+      const v = this.penalty();
+      if (v < low) {
+        low = v;
+        best = t;
+      }
+      this.set(i, -1);
+    }
+    if (best >= 0) this.set(i, best);
+  }
+
+  // ぶつかる科目を追い出して1科目を入れ、追い出した科目は戻せる所へ戻す。全体で良くなれば採る。
+  eject() {
+    const { order, allowed, at, held } = this;
+    const before = Int32Array.from(at);
+    for (const j of order) {
+      if (held[j]) continue;
+      for (const t of allowed[j]) {
+        if (this.evals > engEvalBudget) return false;
+        if (at[j] === t) continue;
+        if (this.force(j, t)) {
+          for (const i of order) if (before[i] >= 0 && at[i] < 0) this.refill(i);
+          if (this.better()) return true;
+        }
+        this.restore(before);
+      }
+    }
+    return false;
+  }
+
   descend(thorough) {
     while (this.evals <= engEvalBudget) {
       if (this.placeEach()) continue;
       if (this.swapIn()) continue;
       if (this.shuffle()) continue;
+      if (this.N > engLargeCourses && this.score[0] > 0 && this.eject()) continue;
       if (thorough && this.pairs()) continue;
       return;
     }
@@ -1003,15 +1294,21 @@ class engSearcher {
 
   // j を t に入れる。ぶつかる科目と、上限を超える分は追い出す。
   force(j, t) {
-    const { order, held, at } = this;
+    const { order, held, at, yearOf, yearLoad, yearCap } = this;
     this.set(j, -1);
     for (let n = 0; n < order.length; n++) {
       const i = order[n];
-      if (!held[i] && at[i] === t && (this.slotBits[i] & this.slotBits[j])) this.set(i, -1);
+      if (!held[i] && at[i] === t && this.clash(i, j)) this.set(i, -1);
     }
+    for (const i of this.rivals[j]) if (!held[i] && this.fixedTerm[i] < 0) this.set(i, -1);
     for (let n = order.length - 1; n >= 0 && this.load[t] + this.capCredits[j] > this.cap[t]; n--) {
       const i = order[n];
       if (!held[i] && at[i] === t && this.capCredits[i]) this.set(i, -1);
+    }
+    const y = yearOf[t];
+    for (let n = order.length - 1; n >= 0 && yearLoad[y] + this.capCredits[j] > yearCap[y]; n--) {
+      const i = order[n];
+      if (!held[i] && at[i] >= 0 && yearOf[at[i]] === y && this.capCredits[i]) this.set(i, -1);
     }
     return this.put(j, t);
   }
@@ -1040,10 +1337,70 @@ class engSearcher {
     return true;
   }
 
+  // i を、先修より後で after より後の、最も早い空きに入れる。足りない先修も先に入れる。
+  pull(i, after) {
+    if (this.at[i] >= 0) return true;
+    let start = after;
+    for (const p of this.pre[i]) {
+      if (p < 0 || !this.pull(p, after)) return false;
+      start = Math.max(start, this.at[p]);
+    }
+    return this.allowed[i].some((t) => t > start && this.put(i, t));
+  }
+
+  // 着手条件のある科目のほかで、不足が減るものを、好みの順に早い学期へ足す。
+  fill() {
+    const { order, allowed, at } = this;
+    let low = this.penalty();
+    for (const i of order) {
+      if (at[i] >= 0 || this.thesis[i]) continue;
+      for (const t of allowed[i]) {
+        if (!this.put(i, t)) continue;
+        const v = this.penalty();
+        if (v < low) {
+          low = v;
+          break;
+        }
+        this.set(i, -1);
+      }
+    }
+  }
+
+  // 必修と指定の科目、次に足りない単位を早い学期から詰め、最後に着手条件のある科目を置く。
+  frontLoad() {
+    const { order, allowed, members, at } = this;
+    for (const i of order) if (this.forced[i]) this.pull(i, -1);
+    const first = (g) => Math.min(...members[g].map((i) => allowed[i][0] ?? this.T));
+    const open = members.map((_, g) => g).sort((a, b) => first(a) - first(b) || a - b);
+    const others = members.filter((_, g) => !this.groupThesis[g]).flat();
+    for (const thesis of [0, 1]) {
+      if (thesis) this.fill();
+      const after = thesis ? Math.max(-1, ...others.map((i) => at[i])) : -1;
+      for (const g of open) {
+        if (this.groupThesis[g] === thesis && !this.taken[g]) members[g].some((i) => this.pull(i, after));
+      }
+    }
+  }
+
+  // 今の計画に寄せながらでは条件を満たせないことがあるので、先に一度、寄せずに探す。
+  descendFree() {
+    const stay = this.w[3];
+    this.w[3] = 0;
+    this.dominant = false;
+    this.rescore();
+    this.descend(false);
+    this.w[3] = stay;
+    this.dominant = true;
+  }
+
   run() {
     const { order, allowed, at } = this;
-    // 出発点は「空」と「今の計画」の2つ。
+    // 出発点は「空（大きい問題では必修を詰めた形）」と「今の計画」の2つ。
     const empty = Int32Array.from(at);
+    if (this.N > engLargeCourses) {
+      this.frontLoad();
+      if (this.dominant) this.descendFree();
+    }
     this.rescore();
     this.descend(false);
     this.best = Float64Array.from(this.score);
@@ -1093,13 +1450,21 @@ function engPrune(world, state, placements, fixedIds) {
   }
 }
 
+// hold のうち、今の置き場所のまま動かさない科目。合格済みや、置き場所が無効なものは含めない。
+function engHeld(world, state, hold = []) {
+  const passed = engPassed(state);
+  const planned = new Set(engPlan(world, state).map(([id]) => id));
+  return new Set(hold.filter((id) => planned.has(id) && !passed.has(id)));
+}
+
 // keeps(term) は、動かさない学期の計画を結果に残すかどうか。
 function engSolve(world, state, options, keeps, quickFail) {
   const locked = new Set(options.locked ?? []);
   const movableTerms = [...new Set(options.terms)]
     .filter((t) => t >= state.currentTerm && !locked.has(t)).sort();
+  const held = engHeld(world, state, options.hold);
   const fixed = Object.entries(state.placements)
-    .filter(([, t]) => t >= state.currentTerm && !movableTerms.includes(t) && keeps(t));
+    .filter(([id, t]) => t >= state.currentTerm && (movableTerms.includes(t) ? held.has(id) : keeps(t)));
   const m = engModel(world, state, options, movableTerms, fixed);
   if (quickFail && engImpossible(m)) return null;
 
@@ -1129,12 +1494,15 @@ export function earliestPlan(world, state, options) {
   const { from, latest, blocked = [], ...rest } = options;
   const locked = new Set(rest.locked ?? []);
   const start = from > state.currentTerm ? from : state.currentTerm;
-  const lastLocked = Object.values(state.placements)
-    .filter((t) => t >= state.currentTerm && locked.has(t)).sort().pop() ?? '';
+  // locked の学期の計画と hold の科目を残すので、それより前には卒業できない。
+  const held = engHeld(world, state, rest.hold);
+  const lastKept = Object.entries(state.placements)
+    .filter(([id, t]) => t >= state.currentTerm && (locked.has(t) || (held.has(id) && !blocked.includes(t))))
+    .map(([, t]) => t).sort().pop() ?? '';
   // start より前と locked 以外の計画（打ち切りより後、blocked の学期）は組み直す。
   const keeps = (t) => locked.has(t) || t < start;
   for (const end of termRange(start, latest)) {
-    if (end < lastLocked || (blocked.includes(end) && !locked.has(end))) continue;
+    if (end < lastKept || (blocked.includes(end) && !locked.has(end))) continue;
     const terms = termRange(start, end).filter((t) => !blocked.includes(t));
     const plan = engSolve(world, state, { ...rest, terms }, keeps, true);
     if (plan?.feasible) return { graduation: end, placements: plan.placements, state: plan.state };
@@ -1157,7 +1525,8 @@ const engVerdictRank = ['complete', 'meets', 'issues', 'short', 'mismatch'];
 
 // 問題を区別する鍵。
 function engIssueKey(issue) {
-  return `${issue.kind}|${issue.term}|${issue.courseId ?? ''}|${issue.day ?? ''}|${issue.period ?? ''}`;
+  // capYear の term は計画の最後の学期なので、差し替えでずれても同じ年度なら同じ問題。
+  return `${issue.kind}|${issue.kind === 'capYear' ? issue.year : issue.term}|${issue.courseId ?? ''}|${issue.day ?? ''}|${issue.period ?? ''}`;
 }
 
 /** 抽選に落ちたときの代わりの科目。 @returns {{courseId:string, verdict:string}[]} */
@@ -1169,7 +1538,7 @@ export function lotteryFallbacks(world, state, courseId) {
   delete rest[courseId];
   const before = planIssues(world, { ...state, placements: rest });
   const known = new Set(before.map(engIssueKey));
-  const oldCap = new Map(before.filter((i) => i.kind === 'cap').map((i) => [i.term, i.credits]));
+  const oldCap = new Map(before.filter((i) => i.cap !== undefined).map((i) => [engIssueKey(i), i.credits]));
   const passed = engPassed(state);
   const failedNow = term === state.currentTerm ? engFailedNow(state) : new Set();
   const group = new Set(world.model.mandatory.filter((g) => g.includes(courseId)).flat());
@@ -1181,7 +1550,7 @@ export function lotteryFallbacks(world, state, courseId) {
       const next = { ...state, placements: { ...rest, [c.id]: term } };
       const worse = planIssues(world, next).some((i) => !known.has(engIssueKey(i))
         || (i.kind === 'conflict' && i.courseIds.includes(c.id))
-        || (i.kind === 'cap' && i.credits > (oldCap.get(i.term) ?? 0)));
+        || (i.cap !== undefined && i.credits > (oldCap.get(engIssueKey(i)) ?? 0)));
       return worse ? [] : [{ course: c, verdict: assess(world, next).verdict }];
     })
     .sort((x, y) => Number(group.has(y.course.id)) - Number(group.has(x.course.id))
